@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Java Web</title>
+</head>
+<body>
+    <h1>Java Web greeting system</h1>
+    <input id="name" type="text" placeholder="Enter your name">
+    <button onclick="send()">submit</button>
+    <p id="result"></p>
+
+    <script>
+        async function send(){
+            const name=document.getElementById("name").value;
+            const response=await fetch("/api/greet",{
+                method:"POST",
+                headers:{
+                    "Content-Type":"application/json"
+                },
+                body:JSON.stringify({
+                    name:name
+                })
+            });
+            const data=await response.json();
+            document.getElementById("result").textContent=data.message;
+        }
+    </script>
+</body>
