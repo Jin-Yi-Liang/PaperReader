@@ -8,8 +8,8 @@ import org.springframework.stereotype.Service;
 @Service
 public class RenderService {
     public String render(String id,String html){
-        Document source = Jsoup.parse(html,"http://arxiv.org/html"+id);
-        source.select("script,iframe,object,embed,form").remove();
+        Document source = Jsoup.parse(html,"https://arxiv.org/html/"+id);
+        source.select("script,iframe,embed,form").remove();
         // parse element
         Element toc=source.selectFirst(".ltx_page_navbar");
         Element article=source.selectFirst("article.ltx_document");
@@ -19,19 +19,33 @@ public class RenderService {
             throw new IllegalArgumentException("article is not found during rendering");
         }
 
-        //revise url of photos
-        for(Element img:article.select("img[src]")){
-            img.attr("src",img.absUrl("src"));
+        //revise src(url) of images
+        for (Element object : article.select("object[data]")) {
+            String url = object.absUrl("data");
+            if (object.attr("type").equals("image/svg+xml")
+                    || url.endsWith(".svg")) {
+                Element img = new Element("img");
+                img.attr("src", url);
+                object.replaceWith(img);
+            }
+        }
+        article.select("object").remove();
+        for (Element img : article.select("img[src]")) {
+            String url = img.absUrl("src");
+            img.attr("src", url);
             img.removeAttr("srcset");
         }
 
         //create new html document:result
-        Document result=Document.createShell("");
+        Document result=Jsoup.parse("<!DOCTYPE html><html></html>");
         result.outputSettings().prettyPrint(false);
+        result.selectFirst("html").attr("lang","en");
         //add head info
         result.head()
                 .appendElement("meta")
                 .attr("charset","UTF-8");
+        Element title = article.selectFirst(".ltx_title_document");
+        result.title(title!=null? title.text() : "arxiv "+id);
         //add our stylesheet
         result.head()
                 .appendElement("link")
