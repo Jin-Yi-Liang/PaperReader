@@ -66,9 +66,9 @@ public class RenderService {
         result.body()
                 .append("""
                         <header class="previewbar">
-                            <strong>arxiv</strong>
-                            <span>HTML Paper Reader</span>
-                            <span class="right">Paper Reader</span>
+                            <strong>Paper-Reader</strong>
+                            <span>HTML Edition</span>
+                            <span class="right">Preview version</span>
                            </header>
                         """);
         //create main:navigation and article

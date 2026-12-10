@@ -46,5 +46,4 @@ papers/
 
 # 环境变量和本地密钥配置
 .env
-.env.*
 application-local.yml
