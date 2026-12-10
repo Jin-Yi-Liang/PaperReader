@@ -1,4 +1,4 @@
-package com.example.demo.dao;
+package sspu.jyl.paperreader.dao;
 
 import org.springframework.stereotype.Repository;
 

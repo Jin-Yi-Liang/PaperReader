@@ -1,4 +1,4 @@
-package com.example.demo.service;
+package sspu.jyl.paperreader.service;
 
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
@@ -17,6 +17,10 @@ public class RenderService {
 
         if(article==null){
             throw new IllegalArgumentException("article is not found during rendering");
+        }
+        int index=0;
+        for(Element paragraph:article.select("p.ltx_p")){
+            paragraph.attr("data-element-id","paragraph"+(++index));
         }
 
         //revise src(url) of images
@@ -39,7 +43,10 @@ public class RenderService {
         //create new html document:result
         Document result=Jsoup.parse("<!DOCTYPE html><html></html>");
         result.outputSettings().prettyPrint(false);
-        result.selectFirst("html").attr("lang","en");
+        Element element = result.selectFirst("html");
+        if (element != null) {
+            element.attr("lang","en");
+        }
         //add head info
         result.head()
                 .appendElement("meta")
@@ -51,6 +58,10 @@ public class RenderService {
                 .appendElement("link")
                 .attr("rel","stylesheet")
                 .attr("href","/paper.css");
+        result.head()
+                .appendElement("script")
+                .attr("src","/paper.js")
+                .attr("defer","defer");
         //add body info
         result.body()
                 .append("""

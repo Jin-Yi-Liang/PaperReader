@@ -1,6 +1,6 @@
-package com.example.demo.service;
+package sspu.jyl.paperreader.service;
 
-import com.example.demo.dao.PaperDao;
+import sspu.jyl.paperreader.dao.PaperDao;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
