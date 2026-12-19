@@ -1,0 +1,308 @@
+erDiagram
+    account {
+        bigint id PK
+        varchar username UK
+        varchar digest
+        tinyint enabled
+    }
+    agent_run {
+        bigint id PK
+        bigint task FK
+        int attempt
+        varchar status
+        text model_name
+        text usage_json
+        datetime started
+        datetime finished
+        bigint model_id
+        text endpoint
+        varchar error_code
+        varchar provider
+        varchar runtime_version
+    }
+    agent_task {
+        bigint id PK
+        bigint conversation FK
+        bigint message FK
+        varchar goal
+        bigint model_id
+        text model_name
+        text endpoint
+        varchar status
+        bigint answer_message FK, UK
+        bigint previous_task FK
+        tinyint revoked
+        varchar error_code
+    }
+    annotation {
+        bigint id PK
+        bigint item FK
+        enum kind
+        mediumtext locator
+        text body
+        bigint highlight FK
+    }
+    app_role {
+        varchar code PK
+        tinyint all_permissions
+    }
+    asset {
+        bigint paper PK, FK
+        enum fmt PK
+        varchar storage_key UK
+        char hash
+    }
+    audit {
+        bigint id PK
+        bigint uid FK
+        varchar action
+        bigint target
+        text reason
+        timestamp created
+        text title_before
+        text title_after
+        char hash_before
+        char hash_after
+        int affected_items
+    }
+    author {
+        bigint paper PK, FK
+        int seq PK
+        text name
+    }
+    blog {
+        bigint id PK
+        bigint uid FK
+        text title
+        mediumtext body
+        timestamp created
+    }
+    cleanup {
+        varchar storage_key PK
+        int attempts
+        datetime next_attempt
+    }
+    conversation {
+        bigint id PK
+        bigint uid FK
+        enum kind
+        text title
+    }
+    conversation_resource {
+        bigint id PK
+        bigint conversation FK
+        bigint message FK
+        bigint item FK
+        text title
+        mediumtext locator
+        varchar external_url
+        text source_snapshot
+        varchar resource_type
+    }
+    folder {
+        bigint id PK
+        bigint uid FK
+        varchar name
+        bigint parent FK
+    }
+    folder_item {
+        bigint uid FK
+        bigint folder PK, FK
+        bigint item PK, FK
+    }
+    identifier {
+        bigint paper PK, FK
+        varchar kind PK
+        varchar val PK
+    }
+    import_task {
+        bigint id PK
+        bigint uid FK
+        text input
+        varchar status
+        bigint paper FK
+        bigint source FK
+        timestamp created
+    }
+    item {
+        bigint id PK
+        bigint uid FK
+        bigint paper FK
+        bigint personal FK, UK
+        datetime opened
+    }
+    item_tag {
+        bigint uid FK
+        bigint tag PK, FK
+        bigint item PK, FK
+    }
+    message {
+        bigint id PK
+        bigint conversation FK
+        int seq
+        varchar role_name
+        tinyint visible
+        mediumtext body
+    }
+    model_config {
+        bigint id PK
+        bigint uid FK
+        varchar endpoint
+        varchar model
+        text secret
+        tinyint is_default
+        bigint default_uid UK
+        varchar provider FK
+        datetime created
+    }
+    model_provider {
+        varchar code PK
+        varchar name
+        varchar protocol
+    }
+    note {
+        bigint id PK
+        bigint item FK
+        text title
+        mediumtext body
+        timestamp created
+        timestamp updated
+    }
+    paper {
+        bigint id PK
+        text title
+        tinyint active
+        int revision
+    }
+    permission {
+        varchar code PK
+    }
+    personal {
+        bigint id PK
+        bigint uid FK
+        text title
+        varchar storage_key UK
+        char hash
+    }
+    preference {
+        bigint uid PK, FK
+        varchar language
+        int font
+        enum mode
+    }
+    progress {
+        bigint item PK, FK
+        varchar fmt PK
+        text locator
+    }
+    publication {
+        bigint id PK
+        bigint paper FK
+        text venue
+        text url
+    }
+    response {
+        bigint id PK
+        bigint review FK
+        mediumtext body
+        text url
+    }
+    review {
+        bigint id PK
+        bigint paper FK
+        mediumtext body
+        text url
+    }
+    role_permission {
+        varchar role_name PK, FK
+        varchar permission_code PK, FK
+    }
+    run_file {
+        bigint run_id PK, FK
+        varchar kind PK
+        varchar storage_key UK
+    }
+    source {
+        bigint id PK
+        bigint paper FK
+        varchar platform
+        varchar native_id
+        varchar version
+        text url
+    }
+    tag {
+        bigint id PK
+        bigint uid FK
+        varchar name
+    }
+    task_resource {
+        bigint id PK
+        bigint task FK
+        bigint item FK
+        char hash
+        varchar fmt
+        tinyint revoked
+        text title_snapshot
+    }
+    translation {
+        bigint id PK
+        bigint item FK
+        varchar scope
+        mediumtext locator
+        mediumtext original
+        mediumtext result
+        varchar language
+        varchar status
+    }
+    user_role {
+        bigint uid PK, FK
+        varchar role_name PK, FK
+    }
+    agent_task ||--o{ agent_run : "task"
+    conversation ||--o{ agent_task : "conversation"
+    message ||--o{ agent_task : "message"
+    message |o--o| agent_task : "answer_message"
+    agent_task |o--o{ agent_task : "previous_task"
+    item ||--o{ annotation : "item"
+    annotation |o--o{ annotation : "highlight"
+    paper ||--o{ asset : "paper"
+    account ||--o{ audit : "uid"
+    paper ||--o{ author : "paper"
+    account ||--o{ blog : "uid"
+    account ||--o{ conversation : "uid"
+    conversation ||--o{ conversation_resource : "conversation"
+    message |o--o{ conversation_resource : "message"
+    item |o--o{ conversation_resource : "item"
+    account ||--o{ folder : "uid"
+    folder |o--o{ folder : "uid, parent"
+    folder ||--o{ folder_item : "uid, folder"
+    item ||--o{ folder_item : "uid, item"
+    paper ||--o{ identifier : "paper"
+    account ||--o{ import_task : "uid"
+    paper |o--o{ import_task : "paper"
+    source |o--o{ import_task : "source"
+    account ||--o{ item : "uid"
+    personal |o--|| item : "uid, personal"
+    paper |o--o{ item : "paper"
+    tag ||--o{ item_tag : "uid, tag"
+    item ||--o{ item_tag : "uid, item"
+    conversation ||--o{ message : "conversation"
+    account ||--o{ model_config : "uid"
+    model_provider ||--o{ model_config : "provider"
+    item ||--o{ note : "item"
+    account ||--o{ personal : "uid"
+    account ||--|| preference : "uid"
+    item ||--o{ progress : "item"
+    paper ||--o{ publication : "paper"
+    review ||--o{ response : "review"
+    paper ||--o{ review : "paper"
+    app_role ||--o{ role_permission : "role_name"
+    permission ||--o{ role_permission : "permission_code"
+    agent_run ||--o{ run_file : "run_id"
+    paper ||--o{ source : "paper"
+    account ||--o{ tag : "uid"
+    agent_task ||--o{ task_resource : "task"
+    item |o--o{ task_resource : "item"
+    item ||--o{ translation : "item"
+    account ||--o{ user_role : "uid"
+    app_role ||--o{ user_role : "role_name"

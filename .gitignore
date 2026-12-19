@@ -47,3 +47,8 @@ papers/
 # 环境变量和本地密钥配置
 .env
 application-local.yml
+
+# Local acceptance tests
+__pycache__/
+*.pyc
+.venv/

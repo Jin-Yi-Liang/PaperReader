@@ -1,0 +1,30 @@
+const paths = {
+  recent: 'M3 12a9 9 0 1 0 3-6.7L3 8m0-5v5h5m4 0v5l3 2',
+  library: 'M4 4v16M8 4v16m4-15 1 15m2-16 5 15',
+  shared: 'M12 21a9 9 0 1 0 0-18 9 9 0 1 0 0 18M3 12h18M12 3c-5 5-5 13 0 18 5-5 5-13 0-18',
+  last: 'M3 5q5-2 9 1 4-3 9-1v14q-5-2-9 1-4-3-9-1ZM12 6v14',
+  chat: 'M12 2q1 8 9 10-8 1-9 10-1-9-9-10 8-2 9-10ZM19 2v5m-2.5-2.5h5',
+  blog: 'M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm2 5h8m-8 4h8m-8 4h4',
+  settings: 'M3 7h5m4 0h9M3 17h9m4 0h5M8 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0m4 10a2 2 0 1 0 4 0 2 2 0 1 0-4 0',
+  logout: 'M10 4H4v16h6m-1-8h12m-4-4 4 4-4 4',
+  folder: 'M3 5h7l2 3h9v11H3Z',
+  tag: 'M3 3h8l10 10-8 8L3 11ZM7 7h.1',
+  close: 'M6 6l12 12M18 6 6 18',
+  add: 'M12 5v14M5 12h14',
+  search: 'M10 17a7 7 0 1 0 0-14 7 7 0 1 0 0 14Zm5-2 6 6',
+  menu: 'M3 5h18v14H3ZM9 5v14',
+  more: 'M5 12h.2m6.8 0h.2m6.8 0h.2',
+  file: 'M5 3h9l5 5v13H5ZM14 3v6h5M9 13h6m-6 4h5',
+  upload: 'M12 16V3M7 8l5-5 5 5M4 15v5h16v-5',
+  send: 'M12 20V4M5 11l7-7 7 7',
+  edit: 'M4 16 17 3l4 4L8 20l-5 1ZM14 6l4 4',
+  bin: 'M3 6h18m-15 0 1 15h10l1-15M9 6V3h6v3m-5 4v7m4-7v7',
+  mark: 'm4 15 12-12 5 5L9 20zm-1 6h9',
+  comment: 'M4 4h16v13H9l-5 4Z',
+  translate: 'M2 6h12M8 3v3m3 0q-1 8-8 11M5 9q2 5 6 7m1 5 5-13 5 13m-8-4h6',
+  drag: 'M8 6h.1M8 12h.1M8 18h.1M15 6h.1M15 12h.1M15 18h.1',
+  back: 'M20 12H4m7-7-7 7 7 7',
+}
+function icon(id) {
+  return `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${['more', 'drag'].includes(id) ? 3 : 1.65}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[id]}"/></svg>`
+}

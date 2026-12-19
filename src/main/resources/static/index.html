@@ -1,87 +1,85 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="description" content="Read arXiv papers with AI-assisted translation.">
-    <title>PaperReader</title>
-    <link rel="stylesheet" href="index.css">
-    <script src="index.js" defer></script>
-</head>
-<body>
-    <header class="site-header">
-        <a class="brand" href="/" aria-label="PaperReader home">
-            <span class="brand-mark" aria-hidden="true">P<span>.</span></span>
-            Paper-Reader
-        </a>
-        <span class="header-note">Read and Manage Papers</span>
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>PaperReader · 论文阅读室</title>
+    <link rel="stylesheet" href="/app.css" />
+    <link rel="icon" href="/brand.svg" />
+    <script defer src="/icons.js"></script>
+    <script defer src="/app.js"></script>
+    <script defer src="/arc.js"></script>
+    <script defer src="/catalog.js"></script>
+    <script defer src="/reader.js"></script>
+    <script defer src="/conversation.js"></script>
+    <script defer src="/account.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <img width="29" height="29" alt="" src="/brand.svg" /><span>PaperReader</span
+        ><button id="collapse" title="切换侧栏" aria-label="切换侧栏"></button>
+      </div>
+      <nav hidden>
+        <div id="workspace"></div>
+        <div id="filters"></div>
+        <div id="aux"></div>
+        <div id="identity"></div>
+      </nav>
     </header>
-
-    <main class="home">
-        <section class="hero" aria-labelledby="page-title">
-            <div class="arc-stage" id="arc-stage" tabindex="0"
-                 role="group" aria-label="Research topics carousel. Drag or use arrow keys to move."
-                 aria-describedby="arc-hint">
-                <div class="arc-card" aria-hidden="true">
-                    <span class="arc-icon icon-red">arXiv</span><span>Research</span>
-                </div>
-                <div class="arc-card" aria-hidden="true">
-                    <span class="arc-icon icon-blue">&lt;/&gt;</span><span>HTML</span>
-                </div>
-                <div class="arc-card" aria-hidden="true">
-                    <span class="arc-icon icon-purple">AI</span><span>Translation</span>
-                </div>
-                <div class="arc-card" aria-hidden="true">
-                    <span class="arc-icon icon-green">∑</span><span>Equations</span>
-                </div>
-                <div class="arc-card" aria-hidden="true">
-                    <span class="arc-icon icon-gold">[1]</span><span>Citations</span>
-                </div>
-                <div class="arc-card" aria-hidden="true">
-                    <span class="arc-icon icon-blue">▥</span><span>Figures</span>
-                </div>
-                <div class="arc-card" aria-hidden="true">
-                    <span class="arc-icon icon-red">Aa</span><span>Reading</span>
-                </div>
-                <div class="arc-card" aria-hidden="true">
-                    <span class="arc-icon icon-green">¶</span><span>Paragraphs</span>
-                </div>
-                <div class="arc-card" aria-hidden="true">
-                    <span class="arc-icon icon-purple">≡</span><span>Sections</span>
-                </div>
-                <div class="arc-card" aria-hidden="true">
-                    <span class="arc-icon icon-gold">⊞</span><span>Tables</span>
-                </div>
-            </div>
-            <p id="arc-hint" class="arc-hint">Drag to explore</p>
-
-            <p class="eyebrow">A workspace for academic reading</p>
-            <h1 id="page-title">Read papers.<br>Understand more.</h1>
-            <p class="hero-description">
-                Import an arXiv HTML paper and explore it with AI-assisted translation.
-            </p>
-
-            <form id="paper-form" class="import-form">
-                <label for="paper-id">arXiv paper ID</label>
-                <div class="input-group">
-                    <input id="paper-id" name="id" type="text"
-                           placeholder="e.g. 2512.24601v3"
-                           autocomplete="off" spellcheck="false" required>
-                    <button id="download-button" type="submit">Import paper</button>
-                </div>
-                <div class="form-feedback">
-                    <p id="result" role="status" aria-live="polite"></p>
-                    <a id="read-link" class="read-link" hidden>Read paper <span aria-hidden="true">→</span></a>
-                </div>
-            </form>
-            <p class="format-hint">Supports arXiv IDs such as 2512.24601v3. HTML availability depends on the paper.</p>
-        </section>
-    </main>
-
-    <footer class="site-footer">
-        <span>PaperReader</span>
-        <span>Built for reading research.</span>
-        <a href="https://github.com/Jin-Yi-Liang/PaperReader" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
-    </footer>
-</body>
+    <div id="showcase" hidden>
+      <div
+        class="arc-stage"
+        id="arc-stage"
+        tabindex="0"
+        role="group"
+        aria-label="Research topics carousel. Drag or use arrow keys to move."
+        aria-describedby="arc-hint"
+      >
+        <div class="arc-card" aria-hidden="true">
+          <span class="arc-icon icon-red">arXiv</span><span>Research</span>
+        </div>
+        <div class="arc-card" aria-hidden="true">
+          <span class="arc-icon icon-blue">&lt;/&gt;</span><span>HTML</span>
+        </div>
+        <div class="arc-card" aria-hidden="true">
+          <span class="arc-icon icon-purple">AI</span><span>Translation</span>
+        </div>
+        <div class="arc-card" aria-hidden="true">
+          <span class="arc-icon icon-green">∑</span><span>Equations</span>
+        </div>
+        <div class="arc-card" aria-hidden="true">
+          <span class="arc-icon icon-gold">[1]</span><span>Citations</span>
+        </div>
+        <div class="arc-card" aria-hidden="true">
+          <span class="arc-icon icon-blue">▥</span><span>Figures</span>
+        </div>
+        <div class="arc-card" aria-hidden="true">
+          <span class="arc-icon icon-red">Aa</span><span>Reading</span>
+        </div>
+        <div class="arc-card" aria-hidden="true">
+          <span class="arc-icon icon-green">¶</span><span>Paragraphs</span>
+        </div>
+        <div class="arc-card" aria-hidden="true">
+          <span class="arc-icon icon-purple">≡</span><span>Sections</span>
+        </div>
+        <div class="arc-card" aria-hidden="true">
+          <span class="arc-icon icon-gold">⊞</span><span>Tables</span>
+        </div>
+      </div>
+      <p id="arc-hint" class="arc-hint">左右拖动或使用方向键</p>
+    </div>
+    <main></main>
+    <svg id="connector" aria-hidden="true">
+      <line stroke="#438a76" stroke-width="1.5" stroke-dasharray="4 5" />
+    </svg>
+    <dialog>
+      <div class="modal-head">
+        <b></b>
+        <form method="dialog"><button aria-label="关闭"></button></form>
+      </div>
+      <section></section>
+    </dialog>
+    <div id="notice" role="status" hidden></div>
+  </body>
 </html>
