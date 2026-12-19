@@ -1,7 +1,6 @@
-package com.example.demo.controller;
+package sspu.jyl.paperreader.controller;
 
-import com.example.demo.dao.PaperDao;
-import com.example.demo.service.PaperService;
+import sspu.jyl.paperreader.service.PaperService;
 import org.springframework.web.bind.annotation.*;
 
 import java.io.IOException;

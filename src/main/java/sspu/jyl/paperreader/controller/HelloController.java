@@ -1,4 +1,4 @@
-package com.example.demo.controller;
+package sspu.jyl.paperreader.controller;
 
 import org.springframework.web.bind.annotation.*;
 

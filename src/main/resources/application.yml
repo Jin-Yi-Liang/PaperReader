@@ -1,0 +1,23 @@
+spring:
+  config:
+    import: "optional:file:./.env[.properties]"
+
+  http:
+    client:
+      factory: simple
+      connect-timeout: 30s
+      read-timeout: 300s
+
+  ai:
+    model:
+      embedding: none
+
+    openai:
+      base-url: ${MODEL_BASE_URL}
+      api-key: ${MODEL_API_KEY}
+
+      chat:
+        completions-path: ${MODEL_COMPLETIONS_PATH:/v1/chat/completions}
+
+        options:
+          model: ${MODEL_NAME}
