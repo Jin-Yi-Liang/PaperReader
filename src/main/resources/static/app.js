@@ -180,6 +180,10 @@ async function start() {
   document.body.classList.remove('compact', 'drawer')
   currentFolder = RECENT
   const url = new URL(location.href)
+  if (url.searchParams.has('blog')) {
+    const post = url.searchParams.get('blog')
+    return post ? blogDetail(post) : blog()
+  }
   const requested = Number(url.searchParams.get('read'))
   lastItem = lib.items.find((i) => i.id === requested)?.id || lib.items.find((i) => i.opened)?.id
   if (requested && requested === lastItem) await read(lastItem, url.searchParams.get('fmt'))

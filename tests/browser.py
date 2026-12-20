@@ -33,6 +33,33 @@ def run(browser):
     click, fill, node = page.click, page.fill, page.locator
     name = "ui" + uuid.uuid4().hex[:10]
     expect(node("#arc-stage")).to_be_visible()
+    assert page.evaluate(
+        "document.querySelector('#showcase').getBoundingClientRect().bottom === innerHeight"
+    )
+    expect(node("#arc-hint")).to_have_count(0)
+    assert page.evaluate(r"""() => {
+        const rendered = text => {
+            const container = document.createElement('div')
+            container.innerHTML = mathProse(text)
+            return { hasMath: !!container.querySelector('.katex'), text: container.textContent }
+        }
+        const currency = 'The costs are $5 and $10'
+        const escaped = 'Costs are \\$5 and \\$10'
+        const inline = 'Solve $x^2+y^2=1$'
+        const display = 'Solve $$x^2+y^2=1$$'
+        const mixed = 'Costs $5. Solve $x^2=1$.'
+        const rgb = '\\leftarrow\\{\\texttt{Finish},\\,{\\color[rgb]{0.7852,0,0.7852}\\texttt{sub\\_LLM}}\\}'
+        const text = 'before ' + rgb + ' after'
+        const start = text.indexOf(rgb), end = start + rgb.length
+        const root = document.createElement('span')
+        root.innerHTML = sourceHtml({ text, kind: 'table', formulas: [{ start, end, text: rgb }] })
+        const formula = root.querySelector('.source-formula')
+        const math = formula?.querySelector('.katex')
+        return !rendered(currency).hasMath && rendered(currency).text === currency
+            && !rendered(escaped).hasMath && rendered(inline).hasMath && rendered(display).hasMath
+            && rendered(mixed).hasMath && !!math && formula.title === rgb
+            && sourceOffset(root, math, 0, false) === start && sourceOffset(root, math, 0, true) === end
+    }""")
     page.press("#arc-stage", "ArrowRight")
     click("#signup")
     expect(node("#signin")).to_have_text("注册并登录")
@@ -67,6 +94,12 @@ def run(browser):
         click("#HTML")
     expect(node("#toc")).to_be_visible()
     item = page.url.split("read=")[1].split("&")[0]
+    click("#analyze")
+    expect(node("#scopeCount")).to_have_text("1 篇")
+    assert not node("#scope").evaluate("e=>e.open")
+    assert node(".scope:checked").input_value() == item
+    assert "研究问题" in node("#question").input_value()
+    click("dialog form button")
     page.set_viewport_size({"width": 390, "height": 844})
     page.evaluate("document.querySelector('#block12').scrollIntoView()")
     page.wait_for_timeout(650)
@@ -94,20 +127,21 @@ def run(browser):
     expect(node("#block1 .surface[data-ready] canvas")).to_be_visible(timeout=20000)
     assert page.evaluate("getPosition().block") == pdf_pos["block"] == 1
     click("#backLib")
-    click("#filterMenu summary")
-    click("#organize")
-    for kind, label in [("folder", "Reading"), ("tag", "NLU")]:
-        click("#" + kind + "new")
-        fill("#name", label)
-        click("#save")
-        expect(node("dialog section")).to_contain_text(label)
-    click("dialog form button")
+    click("#newFolder")
+    fill("#folderName", "Reading")
+    click("#saveFolder")
+    expect(node("dialog")).to_be_hidden()
     click("#items .popup summary")
     click("#sort" + item)
     click("[data-link=folder]")
     expect(node("[data-link=folder]")).to_be_checked()
-    click("[data-link=tag]")
-    expect(node("#tag option")).to_have_count(2)
+    click("dialog form button")
+    click("#items .popup summary")
+    click("#tags" + item)
+    click("#tagnew")
+    fill("#name", "NLU")
+    click("#save")
+    expect(node("[data-link=tag]")).to_be_checked()
     expect(node("#items")).to_contain_text("NLU")
     click("dialog form button")
     click('#workspace [aria-label="Reading"]')
@@ -116,8 +150,9 @@ def run(browser):
     click("#toggleLibrarySearch")
     fill("#search", "2402.08954")
     click("#filterMenu summary")
-    node("#tag").click(trial=True)
-    page.select_option("#tag", label="NLU")
+    expect(node("#libraryFilters label")).to_have_count(1)
+    with page.expect_response(lambda r: "/api/library?" in r.url and "tag=" in r.url):
+        click("#libraryFilters input")
     expect(node("#search")).to_have_value("2402.08954")
     click("#toggleLibrarySearch")
     expect(node(".pick")).to_have_count(1)
@@ -192,6 +227,7 @@ def run(browser):
     click("#closePane")
     select_repeat()
     click("#ask")
+    assert "选中" in node("#question").input_value()
     fill("#question", "What is selected?")
     click("#send")
     expect(node(".answer")).to_contain_text("mock test")
@@ -206,6 +242,7 @@ def run(browser):
     assert page.evaluate("[...CSS.highlights.get('focus')][0].startOffset") == len(
         "page 0 repeated text and "
     )
+    expect(node("#pin2")).to_contain_text("What is selected?")
     click("#pin2")
     expect(node("dialog.floating")).to_be_visible()
     box = node(".modal-head").bounding_box()
@@ -220,6 +257,9 @@ def run(browser):
     expect(node(".answer")).to_have_count(2)
     click("dialog form button")
     click("#readerChat")
+    expect(node(".runs")).to_have_count(0)
+    assert not node("#scope").evaluate("e=>e.open")
+    expect(node(".scope:checked")).to_have_count(0)
     fill("#question", "global topic")
     click("#send")
     expect(node(".answer")).to_have_count(1)

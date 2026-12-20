@@ -23,7 +23,8 @@ public record Library(Database db) {
   public Object list(
       @RequestAttribute long uid,
       @RequestParam(defaultValue = "") String query,
-      @RequestParam(defaultValue = "false") boolean discover) {
+      @RequestParam(defaultValue = "false") boolean discover,
+      @RequestParam(name = "tag", required = false) Set<Long> tags) {
     String term = query.strip().toLowerCase(Locale.ROOT);
     require(term.length() <= 500, "搜索内容过长");
     String owned =
@@ -37,7 +38,13 @@ public record Library(Database db) {
               """;
     var args = new ArrayList<Object>();
     args.add(uid);
-    if (discover || !term.isEmpty()) {
+    if (tags != null && !tags.isEmpty()) {
+      owned +=
+          " and exists(select 1 from item_tag t where t.uid=i.uid and t.item=i.id and t.tag in ("
+              + String.join(",", Collections.nCopies(tags.size(), "?"))
+              + "))";
+      args.addAll(tags);
+    } else if (discover || !term.isEmpty()) {
       owned +=
           """
           union all
@@ -79,13 +86,17 @@ public record Library(Database db) {
         () -> {
           db.lock(uid);
           require("folder".equals(c.type) || "tag".equals(c.type), "分类类型无效");
-          require(!(c.id == null && (c.remove || c.item != null)), "缺少分类");
+          require(c.id != null || !c.remove, "缺少分类");
           boolean folder = "folder".equals(c.type);
           String table = folder ? "folder" : "tag", link = folder ? "folder_item" : "item_tag";
           if (c.id != null) db.one("select id from " + table + " where id=? and uid=?", c.id, uid);
           if (c.item != null) {
             db.one("select id from item where id=? and uid=?", c.item, uid);
-            if (c.remove)
+            if (c.id == null) {
+              require(!folder, "缺少文件夹");
+              long tag = db.insert("insert into tag(uid,name) values(?,?)", uid, valid(c.name, 150));
+              db.exec("insert into item_tag(uid,tag,item) values(?,?,?)", uid, tag, c.item);
+            } else if (c.remove)
               db.exec(
                   "delete from " + link + " where uid=? and " + table + "=? and item=?",
                   uid,

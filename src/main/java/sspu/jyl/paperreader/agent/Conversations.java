@@ -30,22 +30,34 @@ public record Conversations(
     return db.atomic(
         () -> {
           var c = db.one("select * from conversation where uid=? and id=?", uid, id);
-          return Map.of(
-              "chat",
-              c,
+          var view = new LinkedHashMap<String, Object>();
+          view.put("chat", c);
+          view.put(
               "messages",
-              db.rows("select * from message where conversation=? and visible order by seq", id),
+              db.rows(
+                  """
+                  select m.id,m.seq,m.role_name,m.body,t.status reply_status,
+                  (t.revoked or exists(select 1 from task_resource g where g.task=t.id
+                    and (g.revoked or g.item is null))) revoked
+                  from message m left join agent_task t on t.message=m.id and t.conversation=m.conversation
+                  where m.conversation=? and m.visible order by m.seq
+                  """,
+                  id));
+          view.put(
               "refs",
               db.rows(
                   "select id,conversation,message,item,title,locator,source_snapshot,resource_type"
                       + " from conversation_resource where conversation=? and external_url is null"
                       + " order by id",
-                  id),
+                  id));
+          view.put(
               "external",
               db.rows(
                   "select message,title,external_url url from conversation_resource where"
                       + " conversation=? and external_url is not null order by id",
-                  id),
+                  id));
+          if (!db.admin(uid)) return view;
+          view.put(
               "tasks",
               db.rows(
                   """
@@ -53,20 +65,23 @@ select id,status,message,goal,model_name,error_code,
 (revoked or exists(select 1 from task_resource g where g.task=t.id and (g.revoked or g.item is null))) revoked
 from agent_task t where conversation=? order by id
 """,
-                  id),
+                  id));
+          view.put(
               "runs",
               db.rows(
                   "select"
                       + " r.id,r.task,r.attempt,r.status,r.model_name,r.runtime_version,r.provider,r.usage_json,r.started,r.finished,r.error_code"
                       + " from agent_run r join agent_task t on t.id=r.task where t.conversation=?"
                       + " order by r.id",
-                  id),
+                  id));
+          view.put(
               "files",
               db.rows(
                   "select f.run_id,f.kind from run_file f join agent_run r on r.id=f.run_id join"
                       + " agent_task t on t.id=r.task where t.conversation=? order by"
                       + " f.run_id,f.kind",
                   id));
+          return view;
         });
   }
 
@@ -199,6 +214,20 @@ where r.conversation=? and r.source_snapshot is null
     return attempt.conversation();
   }
 
+  @PostMapping("/chats/{chat}/messages/{message}/{action}")
+  public void controlReply(
+      @RequestAttribute long uid,
+      @PathVariable long chat,
+      @PathVariable long message,
+      @PathVariable String action) {
+    var task =
+        db.one(
+            "select t.id from agent_task t join conversation c on c.id=t.conversation"
+                + " where c.uid=? and c.id=? and t.message=?",
+            uid, chat, message);
+    control(uid, num(task, "id"), action);
+  }
+
   @PostMapping("/tasks/{id}/{action}")
   public void control(
       @RequestAttribute long uid, @PathVariable long id, @PathVariable String action) {
@@ -232,6 +261,7 @@ where r.conversation=? and r.source_snapshot is null
   @GetMapping(value = "/files/{run}/{kind}", produces = "application/octet-stream")
   public byte[] file(@RequestAttribute long uid, @PathVariable long run, @PathVariable String kind)
       throws IOException {
+    db.checkAdmin(uid);
     var r =
         db.one(
             "select f.storage_key from run_file f join agent_run r on f.run_id=r.id join agent_task"

@@ -21,6 +21,7 @@ public class SessionGate extends OncePerRequestFilter {
           "/catalog.js",
           "/reader.js",
           "/pdf.js",
+          "/math.js",
           "/conversation.js",
           "/arc.js",
           "/account.js",
@@ -82,7 +83,7 @@ public class SessionGate extends OncePerRequestFilter {
       reject(p, 403, "请求来源未通过校验");
       return;
     }
-    if (!PUBLIC.contains(path)) {
+    if (!PUBLIC.contains(path) && !path.startsWith("/webjars/katex/0.16.47/dist/")) {
       var session = r.getSession(false);
       Object uid = session == null ? null : session.getAttribute("uid");
       if (uid == null || db.rows("select id from account where enabled and id=?", uid).isEmpty()) {

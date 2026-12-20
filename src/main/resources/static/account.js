@@ -91,14 +91,44 @@ async function settings() {
     )
   })
 }
+const firstPost = {
+  id: 'intro',
+  created: '2026-12-20',
+  username: '开发分支',
+  title: '从实验阅读页到个人文献库',
+  excerpt: '现在可以在 HTML 与 PDF 间切换，两种格式会分别记住阅读位置。',
+  truncated: true,
+  body: '现在可以在 HTML 与 PDF 间切换，两种格式会分别记住阅读位置。选中文字后，可直接高亮、写评论或打开问答。再次打开论文，点击段落旁的标记就能继续讨论。',
+}
+const byline = (p) => `<small>${esc(p.created.slice(0, 10))} · ${esc(p.username)}</small>`
+async function blogDetail(id) {
+  const back = '<a class="link" href="/?blog">← 开发日志</a>'
+  try {
+    const post = id === 'intro' ? firstPost : await api('blog/' + encodeURIComponent(id))
+    page(
+      `<article class="standard post-detail">${back}<h1>${esc(post.title)}</h1>${byline(post)}
+       <div class="prose">${mathProse(post.body)}</div></article>`,
+      'blog',
+    )
+    document.title = post.title + ' · PaperReader'
+    history.replaceState(null, '', '/?blog=' + encodeURIComponent(id))
+  } catch (e) {
+    if (user) page(`<div class="standard">${back}<p>${esc(e.message)}</p></div>`, 'blog')
+  }
+}
 async function blog() {
-  let posts = await api('blog')
+  const posts = [...(await api('blog')), firstPost]
   page(
     `<div class="standard"><div class="row between"><h1>开发日志</h1>${user.admin ? btn('composePost', '写日志', 'primary', 'edit') : ''}</div>
- ${posts.map((p) => `<article class="post"><small>${esc(p.created.slice(0, 10) + ' · ' + p.username)}</small><h2>${esc(p.title)}</h2><div class="prose">${esc(p.body)}</div></article>`).join('')}
- <article class="post"><small>2026-12-20 · 开发分支</small><h2>从实验阅读页到个人文献库</h2><p>现在可以在 HTML 与 PDF 间切换，两种格式会分别记住阅读位置。选中文字后，可直接高亮、写评论或打开问答。再次打开论文，点击段落旁的标记就能继续讨论。</p></article></div>`,
+    ${posts
+      .map(
+        (p) => `<article class="post"><a href="/?blog=${p.id}">${byline(p)}
+      <h2>${esc(p.title)}</h2><p>${esc(p.excerpt)}${p.truncated ? '…' : ''}</p><span>阅读全文 →</span></a></article>`,
+      )
+      .join('')}</div>`,
     'blog',
   )
+  history.replaceState(null, '', '/?blog')
   bind('composePost', () => {
     show(
       field('postTitle', '日志标题') +

@@ -24,6 +24,17 @@
     <dependencies>
         <dependency>
             <groupId>org.webjars.npm</groupId>
+            <artifactId>katex</artifactId>
+            <version>0.16.47</version>
+            <exclusions>
+                <exclusion>
+                    <groupId>org.webjars.npm</groupId>
+                    <artifactId>commander</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <dependency>
+            <groupId>org.webjars.npm</groupId>
             <artifactId>pdfjs-dist</artifactId>
             <version>6.5.438</version>
         </dependency>

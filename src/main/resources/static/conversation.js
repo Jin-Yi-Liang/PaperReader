@@ -15,14 +15,14 @@ const errors = {
   STORAGE_FAILURE: '文件保存失败',
 }
 function taskDetails(d) {
+  if (!user.admin || !d.tasks) return ''
   return (
     `<details class="runs" ${['FAILED', 'RUNNING'].includes(d.tasks.at(-1)?.status) ? 'open' : ''}><summary>任务与运行记录</summary>` +
     d.tasks
       .map(
         (t) => `<div class="entry">
  <div class="row"><b>${esc(t.model_name)}</b><small>${statusLabels[t.status]} ${t.revoked ? '· 授权失效' : errors[t.error_code] || ''}</small>
- ${t.status === 'RUNNING' ? btn('cancel' + t.id, '取消', 'subtle') : !t.revoked && ['FAILED', 'CANCELLED'].includes(t.status) ? btn('retry' + t.id, '重试', 'secondary') : ''}
- ${t.revoked ? '' : btn('revoke' + t.id, '撤销授权', 'subtle')}</div>
+</div>
  ${d.runs
    .filter((r) => r.task === t.id)
    .map(
@@ -43,9 +43,23 @@ function taskDetails(d) {
     '</details>'
   )
 }
+function replyActions(m) {
+  const state = m.reply_status
+  if (!state) return ''
+  const actions = []
+  if (state !== 'DONE') actions.push(`<small>${statusLabels[state]}</small>`)
+  if (m.revoked) actions.push('<small>授权已失效</small>')
+  else {
+    if (state === 'RUNNING') actions.push(btn('cancel' + m.id, '取消', 'subtle'))
+    if (['FAILED', 'CANCELLED'].includes(state))
+      actions.push(btn('retry' + m.id, '重试', 'secondary'))
+    if (m.hasMaterials) actions.push(btn('revoke' + m.id, '撤销授权', 'subtle'))
+  }
+  return actions.length ? `<div class="row reply-actions">${actions.join('')}</div>` : ''
+}
 function renderMessage(m, d) {
   let ai = m.role_name === 'assistant'
-  return `<div class="${ai ? 'answer' : 'question'}"><small>${ai ? 'AI 回答' : '我的提问'}</small><div class="prose">${esc(m.body)}</div>
+  return `<div class="${ai ? 'answer' : 'question'}"><small>${ai ? 'AI 回答' : '我的提问'}</small><div class="prose">${mathProse(m.body)}</div>
  ${d.refs
    .filter((r) => r.message === m.id)
    .map((r) =>
@@ -54,6 +68,7 @@ function renderMessage(m, d) {
        : '<small>原文已失效 · ' + esc(r.title) + '</small>',
    )
    .join('')}
+ ${replyActions({ ...m, hasMaterials: d.refs.some((r) => r.message === m.id) })}
  ${d.external
    .filter((r) => r.message === m.id)
    .map(
@@ -61,6 +76,38 @@ function renderMessage(m, d) {
        `<div class="row entry"><a rel="noreferrer" target="_blank" href="${esc(r.url)}">${esc(r.title)} ↗</a><button class="external secondary" data-url="${esc(r.url)}">加入文献库</button></div>`,
    )
    .join('')}</div>`
+}
+function suggestedQuestion(goal, locator, count, followup) {
+  if (goal === 'DISCOVER') return ''
+  if (goal === 'ANALYZE')
+    return count > 1
+      ? '请比较所选论文的研究问题、方法、实验结果与局限，并逐篇注明依据。'
+      : '请概括论文的研究问题、方法、主要结论与局限，并注明原文依据。'
+  if (goal === 'RECOMMEND')
+    return '请从所选文献中推荐下一篇值得阅读的论文，说明推荐理由并注明来源。'
+  if (goal === 'EXPLAIN') {
+    if (locator?.region) return '请解释框选区域的内容及其含义，指出无法辨认的部分。'
+    return (
+      {
+        math: '请逐项说明这个公式中的符号、运算关系和它在文中的作用。',
+        table: '请解释表格中的指标、主要差异和能从数据中得出的结论。',
+        figure: '请依据图注和邻文说明这张图的含义，注明无法确定的信息。',
+      }[locator?.kind] || '请结合上下文解释这段原文的关键概念和论证过程。'
+    )
+  }
+  if (followup) return '请进一步解释上一个回答中的关键依据。'
+  if (locator) return '请解释选中内容的含义，指出关键概念。'
+  return count
+    ? '请依据本轮授权的文献回答，并注明来源。'
+    : '请帮我梳理这个研究问题的关键概念和可能的研究方向。'
+}
+function quoteHtml(a) {
+  const view = book?.view
+  if (a.fmt === 'HTML' && a.hash === view?.hash && a.block === a.last) {
+    const block = view.blocks[a.block]
+    if (block?.text.slice(a.start, a.end) === a.quote) return sourceHtml(block, a.start, a.end)
+  }
+  return a.kind === 'math' ? (typeset(a.quote) ?? esc(a.quote)) : esc(a.quote)
 }
 function compose(bound, items, goal) {
   let goals = bound
@@ -74,15 +121,10 @@ function compose(bound, items, goal) {
         ['RECOMMEND', '库内推荐'],
         ['DISCOVER', '检索 arXiv'],
       ]
-  let preset = {
-    ANALYZE: '概括研究问题、方法与局限，并给出来源。',
-    RECOMMEND: '请推荐下一篇值得阅读的论文，说明与当前研究的关系和理由。',
-    EXPLAIN: '请依据原文解释选中内容，注明信息不足的地方。',
-  }
   return `<div class="composer">${
     bound
       ? ''
-      : `<details id="scope" ${items.length ? 'open' : ''}><summary>授权材料 · <span id="scopeCount"></span></summary>
+      : `<details id="scope"><summary>授权材料 · <span id="scopeCount"></span></summary>
  <label><input type="checkbox" id="whole">本轮授权整个个人库</label>
  ${lib.items
    .filter((i) => i.active !== false)
@@ -93,7 +135,7 @@ function compose(bound, items, goal) {
    .join('')}</details>`
   }
  <small id="publicQuery" hidden>问题将作为公开检索词发送至 arXiv。请勿填写私人内容。</small>
- <textarea id="question" placeholder="输入问题或研究目标…">${esc(preset[goal])}</textarea>
+ <textarea id="question" placeholder="输入问题或研究目标…"></textarea>
  <div class="row">${modelSelect()}<select aria-label="任务类型" id="goal">${options(goals, goal)}</select>${btn('send', '发送', 'primary', 'send')}</div></div>`
 }
 function tether(a) {
@@ -147,7 +189,7 @@ async function chat(id, items = [], goal = 'CHAT', a = null, inPage = false) {
   let ref = d?.refs.find((r) => !r.message),
     bound = !!a || !!ref
   if (!bound) globalChat = id
-  let running = d?.tasks.some((t) => t.status === 'RUNNING')
+  let running = d?.messages.some((m) => ['NEW', 'RUNNING'].includes(m.reply_status))
   let locator = a || (ref ? JSON.parse(ref.locator) : null)
   let floating = !inPage && bound && $('.page') && (!ref || ref.item === lastItem) && range(locator)
   let html = `<div class="row chatbar">${btn('newChat', '新对话', 'subtle', 'add')}<select aria-label="历史对话" id="past">${options([['', '历史对话'], ...list.map((x) => [x.id, (x.kind === 'GLOBAL' ? '全局' : '选区') + ' · ' + x.title])], id)}</select></div>`
@@ -159,7 +201,7 @@ async function chat(id, items = [], goal = 'CHAT', a = null, inPage = false) {
   else if (locator && ['figure', 'page'].includes(locator.kind))
     html += '<small>当前仅使用提取文字。需要识别图像时，请使用框选功能。</small>'
   if (bound)
-    html += `<blockquote>${locator.region && locator.fmt === 'PDF' ? '第 ' + (locator.block + 1) + ' 页起 · ' + locator.region.pages + ' 页选区' : esc(locator.quote)}</blockquote>${ref ? (ref.item ? btn('origin', '回到原文', 'link', 'back') : '原文已失效') : ''}`
+    html += `<blockquote>${locator.region && locator.fmt === 'PDF' ? '第 ' + (locator.block + 1) + ' 页起 · ' + locator.region.pages + ' 页选区' : quoteHtml(locator)}</blockquote>${ref ? (ref.item ? btn('origin', '回到原文', 'link', 'back') : '原文已失效') : ''}`
   html += `<div class="messages">${d ? d.messages.map((m) => renderMessage(m, d)).join('') + taskDetails(d) : bound ? '' : '<div class="hint">' + icon('chat') + (inPage ? '' : '<h2>研究助手</h2>') + '<p>全局对话只读取本轮授权的文献。</p></div>'}</div>`
   if (!running && (!ref || ref.item)) html += compose(bound, items, goal)
   if (!floating) {
@@ -187,18 +229,45 @@ async function chat(id, items = [], goal = 'CHAT', a = null, inPage = false) {
   const continueChat = (next) => chat(next, [], 'CHAT', null, inPage)
   if (floating) floatBy(locator)
   if ($('#model') && $('#readerModel') && bound) $('#model').value = val('readerModel')
-  if ($('#scope')) {
-    function updateScope() {
-      let entire = $('#whole').checked
-      all('.scope').forEach((e) => (e.disabled = entire))
-      let count = all('.scope:checked').length
-      $('#scopeCount').textContent = entire ? '全部文献' : count ? count + ' 篇' : '未选择'
+  if ($('#question')) {
+    const field = $('#question'),
+      scope = $('#scope')
+    let previous = '',
+      draft = ''
+    function updateComposer() {
+      const discovery = val('goal') === 'DISCOVER'
+      let count = 0
+      if (scope) {
+        scope.hidden = discovery
+        const entire = $('#whole').checked
+        all('.scope').forEach((e) => (e.disabled = entire))
+        const checked = all('.scope:checked')
+        count = entire ? all('.scope').length : checked.length
+        $('#scopeCount').textContent = entire ? '全部文献' : count ? count + ' 篇' : '未选择'
+        $('#scopeCount').title = (entire ? all('.scope') : checked)
+          .map((e) => e.parentElement.textContent)
+          .join('\n')
+      }
+      $('#publicQuery').hidden = !discovery
+      // Never copy a private draft into a public search.
+      if (discovery !== (field.dataset.public === 'true')) {
+        const old = field.value
+        field.value = draft
+        draft = old
+        field.dataset.public = String(discovery)
+      }
+      field.placeholder = discovery
+        ? '输入公开检索关键词，例如 graph neural networks'
+        : '输入问题或研究目标…'
+      if (!discovery && (!field.value || field.value === previous)) {
+        previous = suggestedQuestion(val('goal'), locator, count, !!id)
+        field.value = previous
+      }
+      $('#send').disabled = ['ANALYZE', 'RECOMMEND'].includes(val('goal')) && !count
     }
-    $('#scope').onchange = updateScope
-    updateScope()
-    $('#goal').onchange = () => {
-      $('#publicQuery').hidden = val('goal') !== 'DISCOVER'
-    }
+    if (scope) scope.onchange = updateComposer
+    $('#goal').onchange = updateComposer
+    updateComposer()
   }
   $('#past').onchange = (e) => continueChat(+e.target.value || null)
   bind('newChat', () => continueChat(null))
@@ -215,10 +284,10 @@ async function chat(id, items = [], goal = 'CHAT', a = null, inPage = false) {
         read(item)
       }),
   )
-  for (let t of d?.tasks || [])
+  for (let t of d?.messages || [])
     for (let k of ['cancel', 'retry', 'revoke'])
       bind(k + t.id, async () => {
-        await api('tasks/' + t.id + '/' + k, {})
+        await api(`chats/${id}/messages/${t.id}/${k}`, {})
         await continueChat(id)
       })
   bind('send', async (e) => {
@@ -232,8 +301,11 @@ async function chat(id, items = [], goal = 'CHAT', a = null, inPage = false) {
         anchor: a,
         question,
         goal: val('goal'),
-        items: all('.scope:checked').map((x) => +x.value),
-        library: !!$('#whole')?.checked,
+        items:
+          val('goal') === 'DISCOVER' || $('#whole')?.checked
+            ? []
+            : all('.scope:checked').map((x) => +x.value),
+        library: val('goal') !== 'DISCOVER' && !!$('#whole')?.checked,
         model: modelId('model'),
       })
       if (!isCurrent()) return

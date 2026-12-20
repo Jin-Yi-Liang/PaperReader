@@ -16,7 +16,17 @@ public record Scholarship(Database db, Remote net, Documents docs, ObjectMapper 
   @GetMapping("/blog")
   public Object blog() {
     return db.rows(
-        "select b.*,a.username from blog b join account a on a.id=b.uid order by b.id desc");
+        "select b.id,b.title,b.created,a.username,left(b.body,140) excerpt,"
+            + "char_length(b.body)>140 truncated from blog b join account a on a.id=b.uid"
+            + " order by b.id desc");
+  }
+
+  @GetMapping("/blog/{id}")
+  public Object detail(@PathVariable long id) {
+    return db.one(
+        "select b.id,b.title,b.created,a.username,b.body from blog b join account a on"
+            + " a.id=b.uid where b.id=?",
+        id);
   }
 
   public record Post(String title, String body) {}

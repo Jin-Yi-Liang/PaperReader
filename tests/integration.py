@@ -164,6 +164,17 @@ call(
     deny=True,
 )
 call(b, "category", {"type": "folder", "id": root, "item": second}, deny=True)
+for label, item in [("theory", first), ("practice", private)]:
+    call(a, "category", {"type": "tag", "name": label, "item": item})
+tag1, tag2 = [r["id"] for r in call(a, "library")["tags"]]
+assert {r["id"] for r in call(a, f"library?tag={tag1}&tag={tag2}")["items"]} == {
+    first,
+    private,
+}
+assert len(call(a, f"library?tag={tag1}")["items"]) == 1
+assert not call(b, f"library?tag={tag1}&discover=true")["items"]
+call(b, "category", {"type": "tag", "name": "denied", "item": private}, deny=True)
+assert not call(b, "library")["tags"]
 key = uuid.uuid4().hex
 fail, slow, once = add("fail"), add("slow"), add("once")
 m1, m2 = add("first", True), add("second", True)
@@ -206,7 +217,23 @@ for model, status in [(m1, "DONE"), (fail, "FAILED")]:
     assert t["status"] == status
 assert call(a, f"read/{private}")["translations"][0]["result"] == "mock first"
 chat = ask(goal="ANALYZE", items=[first, private])
+ordinary = call(a, f"chats/{chat}")
+assert not {"runs", "tasks", "files"}.intersection(ordinary)
+message = ordinary["messages"][0]["id"]
+run = int(
+    sql(
+        f"select r.id from agent_run r join agent_task t on r.task=t.id where t.conversation={chat}"
+    )
+)
+sql(f"insert into user_role values({uid},'ADMIN'),({other},'ADMIN')")
 result = wait(chat, "DONE")
+assert result["files"]
+call(b, f"files/{run}/context.json", deny=True)
+call(b, f"chats/{chat}/messages/{message}/revoke", {}, deny=True)
+sql(f"delete from user_role where uid in ({uid},{other}) and role_name='ADMIN'")
+call(a, f"files/{run}/context.json", deny=True)
+assert not {"runs", "tasks", "files"}.intersection(call(a, f"chats/{chat}"))
+sql(f"insert into user_role values({uid},'ADMIN')")
 assert result["messages"][-1]["body"].startswith("mock second")
 run = result["runs"][-1]["id"]
 assert {r["item"] for r in result["refs"]} == {first, private}
@@ -214,8 +241,10 @@ call(b, f"chats/{chat}", deny=True)
 call(b, f"files/{run}/context.json", deny=True)
 context = call(a, f"files/{run}/context.json")
 assert key not in str(context) and len(json.loads(context["user"])["sources"]) == 2
-task = result["tasks"][0]["id"]
-call(a, f"tasks/{task}/revoke", {})
+sql(f"delete from user_role where uid={uid} and role_name='ADMIN'")
+call(a, f"chats/{chat}/messages/{message}/revoke", {})
+assert call(a, f"chats/{chat}")["messages"][0]["revoked"]
+sql(f"insert into user_role values({uid},'ADMIN')")
 continued = wait(ask(goal="CHAT", chat=chat), "DONE")
 followup = call(a, "files/{}/context.json".format(continued["runs"][-1]["id"]))
 assert json.loads(followup["user"])["dialogue"] == []
@@ -254,6 +283,7 @@ target = int(sql(f"select paper from item where id={v3}"))
 assert sql(f"select count(*) from item where paper={target} and uid!={uid}") == "0", (
     "use an isolated clean database"
 )
+sql(f"delete from user_role where uid={uid} and role_name='ADMIN'")
 action = f"admin/{target}"
 call(a, action + "/preview", {}, deny=True)
 sql(f"insert into user_role values({uid},'ADMIN')")
@@ -282,8 +312,11 @@ call(
 )
 assert call(a, f"read/{v3}?fmt=PDF")["paper"]["title"] == "New title"
 call(b, "blog", {"title": "not allowed", "body": "test"}, deny=True)
-call(a, "blog", {"title": "release notes", "body": "local acceptance"})
-assert call(b, "blog")[0]["title"] == "release notes"
+body = "阅读体验更新 " * 100 + "end of post"
+call(a, "blog", {"title": "release notes", "body": body})
+post = call(b, "blog")[0]
+assert "body" not in post and post["truncated"] and post["excerpt"] == body[:140]
+assert call(b, f"blog/{post['id']}")["body"] == body
 member = call(b, "me")["profile"]["username"]
 for enabled in (True, False):
     call(a, "admin/roles", {"username": member, "admin": enabled, "reason": "test"})

@@ -20,10 +20,17 @@ function capture() {
     selection = anchor(i, pair[0], i, pair[1])
     return toolsAt(r)
   }
-  let a = r.startContainer.parentElement?.closest('.text'),
-    b = r.endContainer.parentElement?.closest('.text')
+  const parent = (n) =>
+    (n.nodeType === Node.ELEMENT_NODE ? n : n.parentElement)?.closest('.text[data-index]')
+  const a = parent(r.startContainer),
+    b = parent(r.endContainer)
   if (!a || !b || a.hidden || b.hidden) return
-  selection = anchor(+a.dataset.index, r.startOffset, +b.dataset.index, r.endOffset)
+  selection = anchor(
+    +a.dataset.index,
+    sourceOffset(a, r.startContainer, r.startOffset, false),
+    +b.dataset.index,
+    sourceOffset(b, r.endContainer, r.endOffset, true),
+  )
   toolsAt(r)
 }
 function range(a) {
@@ -37,19 +44,12 @@ function range(a) {
       return
     return pdfReader?.layouts.get(a.block)?.range(a)
   }
-  let start = $('#text' + a.block)?.firstChild,
-    end = $('#text' + a.last)?.firstChild
-  if (
-    !start ||
-    !end ||
-    a.end > end.length ||
-    a.start > start.length ||
-    anchor(a.block, a.start, a.last, a.end).quote !== a.quote
-  )
-    return
+  const start = sourcePoint($('#text' + a.block), a.start, false)
+  const end = sourcePoint($('#text' + a.last), a.end, true)
+  if (!start || !end || anchor(a.block, a.start, a.last, a.end).quote !== a.quote) return
   let r = new Range()
-  r.setStart(start, a.start)
-  r.setEnd(end, a.end)
+  r.setStart(...start)
+  r.setEnd(...end)
   return r
 }
 function paint() {
@@ -185,16 +185,16 @@ function translations(previewId = null) {
     if (inline) {
       let el = document.createElement('div')
       el.className = 'inline translation'
-      el.textContent = t.result
+      el.innerHTML = mathProse(t.result)
       $('#text' + a.block).after(el)
       if (val('mode') === 'REPLACE') {
         let span = Array.from({ length: a.last - a.block + 1 }, (_, n) => n + a.block)
         if (span.some((i) => covered.has(i))) el.remove()
         else {
-          el.textContent =
-            book.view.blocks[a.block].text.slice(0, a.start) +
-            t.result +
-            book.view.blocks[a.last].text.slice(a.end)
+          el.innerHTML =
+            sourceHtml(book.view.blocks[a.block], 0, a.start) +
+            mathProse(t.result) +
+            sourceHtml(book.view.blocks[a.last], a.end)
           for (let i of span) {
             covered.add(i)
             $('#text' + i).hidden = true
@@ -208,7 +208,7 @@ function translations(previewId = null) {
       '<summary>' +
       esc((t.status === 'DONE' ? '译文' : '待重试') + ' · ' + a.quote.slice(0, 28)) +
       '</summary><div class="translation">' +
-      esc(t.result) +
+      mathProse(t.result) +
       '</div>' +
       btn('retryT' + t.id, '重新翻译') +
       btn('back' + t.id, '原文')
@@ -239,7 +239,7 @@ function previewTranslation(t) {
   const el = $('#translationPreview')
   el.hidden = false
   el.innerHTML = `<div class="row"><strong class="grow">${icon('translate')} 译文</strong>${glyph('closePreview', 'close', '关闭译文')}</div>
-    <div class="prose">${esc(t.result)}</div>
+    <div class="prose">${mathProse(t.result)}</div>
     <div class="row">${pdf ? btn('expandPreview', '放大查看', 'secondary') : btn('appendHere', '原文下方', 'secondary') + btn('replaceHere', '临时替换', 'secondary')}${btn('sideHere', '在侧栏查看', 'primary', 'panel')}</div>`
   const choose = (mode) => {
     $('#mode').value = mode
@@ -252,7 +252,7 @@ function previewTranslation(t) {
   bind('appendHere', () => choose('APPEND'))
   bind('closePreview', () => (el.hidden = true))
   bind('expandPreview', () =>
-    show('<div class="prose">' + esc(t.result) + '</div>', '译文', 'wide'),
+    show('<div class="prose">' + mathProse(t.result) + '</div>', '译文', 'wide'),
   )
 }
 function toolsAt(r) {
@@ -350,7 +350,7 @@ function sidebar() {
               : '评论'
         return `<div class="entry"><div class="row"><small class="grow">${type} · ${a.fmt} ${a.fmt === 'PDF' ? '第 ' + (a.block + 1) + ' 页' : ''}</small>
  ${m.title ? '' : (m.kind === 'HIGHLIGHT' ? glyph('reply' + i, 'comment', '评论高亮') : '') + glyph('editMark' + i, 'edit', '编辑标注') + glyph('unmark' + i, 'bin', '删除标注')}</div>
- ${btn('jump' + i, (a.region ? '图像区域 · ' : '') + a.quote.slice(0, 90), 'quote') + (m.title ? btn('continue' + i, m.title, 'link', 'chat') : `<div class="prose">${esc(m.body)}</div>`)}</div>`
+ ${btn('jump' + i, (a.region ? '图像区域 · ' : '') + a.quote.slice(0, 90), 'quote') + (m.title ? btn('continue' + i, m.title, 'link', 'chat') : `<div class="prose">${mathProse(m.body)}</div>`)}</div>`
       })
       .join('') ||
     '<div class="hint">' + icon('mark') + '<p>选中正文，可高亮、评论或提问。</p></div>'
@@ -367,9 +367,9 @@ function sidebar() {
       if (loc.fmt === book.view.fmt && loc.hash === book.view.hash && book.view.blocks[loc.block]) {
         $('#block' + loc.block + ' .pins').insertAdjacentHTML(
           'beforeend',
-          glyph('pin' + i, 'comment', m.title),
+          btn('pin' + i, m.title.replace(/\s+/g, ' '), 'pin', 'comment'),
         )
-        $('#pin' + i).classList.add('pin')
+        $('#pin' + i).title = m.title
         bind('pin' + i, open)
       }
     }
@@ -388,7 +388,7 @@ function sidebar() {
     book.notes
       .map(
         (n) =>
-          `<details><summary>${esc(n.title)}</summary><div class="prose">${esc(n.body)}</div><div class="actions">${btn('edit' + n.id, '编辑', 'subtle', 'edit') + glyph('delete' + n.id, 'bin', '删除笔记')}</div></details>`,
+          `<details><summary>${esc(n.title)}</summary><div class="prose">${mathProse(n.body)}</div><div class="actions">${btn('edit' + n.id, '编辑', 'subtle', 'edit') + glyph('delete' + n.id, 'bin', '删除笔记')}</div></details>`,
       )
       .join('')
   bind('note', () => noteEditor())
@@ -422,7 +422,7 @@ function blockHTML(b, i) {
   return `<div class="block ${heading ? 'heading' : ''}" id="block${i}" data-index="${i}">
  <div class="pins"></div>
  ${(b.images || []).map((src) => `<img loading="lazy" src="${esc(src)}" alt="论文插图">`).join('')}
- <div class="text ${esc(b.kind)}" id="text${i}" data-index="${i}">${esc(b.text)}</div>
+ <div class="text ${esc(b.kind)}" id="text${i}" data-index="${i}">${sourceHtml(b)}</div>
  <div class="block-actions ${object || !b.text ? 'visible' : ''}">${tools + formulas + imageActions}</div></div>`
 }
 // Keep the live document, selection and scroll position while a second asset arrives.
@@ -574,7 +574,7 @@ async function read(id, fmt) {
       )
       b.formulas?.forEach((f, n) =>
         bind('formula' + i + 'x' + n, () =>
-          chat(null, [], 'EXPLAIN', anchor(i, f.start, i, f.end)),
+          chat(null, [], 'EXPLAIN', { ...anchor(i, f.start, i, f.end), kind: 'math' }),
         ),
       )
     })
@@ -607,7 +607,7 @@ async function read(id, fmt) {
     let el = $('#public'),
       a = await api('academic/' + id)
     let row = (x) =>
-      `<div class="entry prose">${esc(x.venue || x.body)} <a target="_blank" rel="noreferrer" href="${esc(x.url)}">来源 ↗</a></div>`
+      `<div class="entry prose">${mathProse(x.venue || x.body)} <a target="_blank" rel="noreferrer" href="${esc(x.url)}">来源 ↗</a></div>`
     el.innerHTML =
       esc(a.status) +
       '<h3>发表信息 · 按题名匹配</h3>' +
