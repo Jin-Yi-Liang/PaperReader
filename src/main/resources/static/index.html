@@ -10,6 +10,7 @@
     <script defer src="/app.js"></script>
     <script defer src="/arc.js"></script>
     <script defer src="/catalog.js"></script>
+    <script defer src="/pdf.js"></script>
     <script defer src="/reader.js"></script>
     <script defer src="/conversation.js"></script>
     <script defer src="/account.js"></script>
@@ -28,6 +29,11 @@
       </nav>
     </header>
     <div id="showcase" hidden>
+      <div class="cover-title">
+        <span>PaperReader</span>
+        <p>阅读、批注与思考。</p>
+      </div>
+      <svg id="leaves" viewBox="0 0 760 520" aria-hidden="true"></svg>
       <div
         class="arc-stage"
         id="arc-stage"
@@ -67,11 +73,11 @@
           <span class="arc-icon icon-gold">⊞</span><span>Tables</span>
         </div>
       </div>
-      <p id="arc-hint" class="arc-hint">左右拖动或使用方向键</p>
+      <p id="arc-hint" class="arc-hint">拖动或使用左右方向键浏览</p>
     </div>
     <main></main>
     <svg id="connector" aria-hidden="true">
-      <line stroke="#438a76" stroke-width="1.5" stroke-dasharray="4 5" />
+      <line stroke="#6155cf" stroke-width="1.5" stroke-dasharray="4 5" />
     </svg>
     <dialog>
       <div class="modal-head">

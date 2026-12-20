@@ -10,8 +10,7 @@ const names = () =>
     }
     return [f.id, parts.join(' / ')]
   })
-let shared = false,
-  recent = false
+let recent = false
 function categories(id) {
   let html = ''
   for (let type of ['folder', 'tag']) {
@@ -47,25 +46,32 @@ function categories(id) {
         $('#name').value = r.name
         $('#name').focus()
         bind('save', () =>
-          change({ type, id: r.id, name: val('name'), parent: Number($('#parent')?.value) || null }),
+          change({
+            type,
+            id: r.id,
+            name: val('name'),
+            parent: Number($('#parent')?.value) || null,
+          }),
         )
       })
       bind(
         'remove' + type + r.id,
-        () => confirm('删除此分类？子文件夹将移至根目录。') && change({ type, id: r.id, remove: true }),
+        () =>
+          confirm('删除此分类？子文件夹将移至根目录。') && change({ type, id: r.id, remove: true }),
       )
     }
   }
   all('[data-link]').forEach(
     (e) =>
-      (e.onchange = () => change({ item: id, type: e.dataset.link, id: +e.value, remove: !e.checked })),
+      (e.onchange = () =>
+        change({ item: id, type: e.dataset.link, id: +e.value, remove: !e.checked })),
   )
 }
 async function importDialog() {
   show(
     `<label>arXiv 编号或论文链接</label><div class="row">${field('source', '例如 2512.24601v3')}${btn('import', '导入', 'primary')}</div>
- <small>远程论文保存到共享库。仅支持 arXiv 与获准站点的 PDF 直链。</small>
- <div id="uploadArea">${btn('local', '选择本地 PDF', 'secondary', 'upload')}<small>仅自己可见 · 单个文件最多 32 MB</small><input type="file" id="upload" accept="application/pdf" hidden></div>
+ <small>支持 arXiv 和获准站点的 PDF 直链。</small>
+ <div id="uploadArea">${btn('local', '选择或拖入 PDF', 'secondary', 'upload')}<small>仅自己可见 · 最大 32 MB</small><input type="file" id="upload" accept="application/pdf" hidden></div>
  <div id="busy" role="status"></div><div id="imports"></div>`,
     '导入文献',
   )
@@ -73,7 +79,8 @@ async function importDialog() {
     let status = $('#busy'),
       controls = [$('#local'), $('#import')]
     controls.forEach((b) => (b.disabled = true))
-    status.textContent = '正在获取并校验论文…'
+    status.textContent =
+      path === 'import' ? '正在获取论文，首个可用格式将自动打开…' : '正在校验并保存 PDF…'
     try {
       let id = await api(path, data)
       lib = await api('library')
@@ -91,9 +98,24 @@ async function importDialog() {
   }
   bind('import', () => bring('import', { input: val('source') }))
   bind('local', () => $('#upload').click())
-  $('#upload').onchange = (e) => {
+  const area = $('#uploadArea')
+  area.ondragover = (e) => {
+    e.preventDefault()
+    area.classList.add('hover')
+  }
+  area.ondragleave = () => area.classList.remove('hover')
+  area.ondrop = (e) => {
+    e.preventDefault()
+    area.classList.remove('hover')
+    if (!$('#local').disabled) upload(e.dataTransfer.files[0])
+  }
+  $('#upload').onchange = (e) => upload(e.target.files[0])
+  function upload(file) {
+    if (!file) return
+    if (file.size > 33554432 || !file.name.toLowerCase().endsWith('.pdf'))
+      return notify('请选择 32 MB 以内的 PDF 文件')
     let f = new FormData()
-    f.append('file', e.target.files[0])
+    f.append('file', file)
     bring('upload', f)
   }
   let log = $('#imports')
@@ -105,40 +127,76 @@ async function importDialog() {
         .slice(0, 10)
         .map(
           (i) =>
-            `<div class="entry row between"><span>${esc(i.input)}</span><small>${{ DONE: '已导入', FAILED: '失败', RUNNING: '进行中' }[i.status] || esc(i.status)}</small></div>`,
+            `<div class="entry row between"><span>${esc(i.input)}</span><small>${{ DONE: '已导入', FAILED: '失败', RUNNING: i.paper ? '可阅读 · 后台下载中' : '进行中', PARTIAL: '可阅读 · 部分格式未取得' }[i.status] || esc(i.status)}</small></div>`,
         )
         .join('') +
       '</details>'
 }
-async function library(publicView = false, onlyRecent = false) {
-  shared = publicView
+let searchTimer,
+  searchSequence = 0,
+  discover = false
+async function library(onlyRecent = false) {
   recent = onlyRecent
+  discover = false
   lib = await api('library')
   page(
-    `<div class="toolbar"><h1>${shared ? '共享论文' : recent ? '最近阅读' : '我的文献'} <small id="count"></small></h1>
- <div class="search">${icon('search')}${field('search', '搜索标题、作者、编号或期刊', 'search')}</div>
- ${btn('bring', '导入文献', 'primary', 'add')}</div>
- <div id="batch" hidden></div><div id="items"></div>`,
-    shared ? 'shared' : recent ? 'recent' : 'library',
+    `<div class="catalog"><div class="toolbar"><h1>${recent ? '最近阅读' : '文献库'} <small id="count"></small></h1>
+     ${btn('bring', '导入文献', 'primary', 'add')}</div>
+     <div class="command"><div class="search">${icon('search')}${field('search', '搜索论文、作者、编号或期刊', 'search')}<kbd>/</kbd></div>
+     ${recent ? '' : btn('discover', '发现文献', 'subtle', 'compass')}
+     <label class="sort">${icon('sort')}<select id="sortOrder" aria-label="排序">${options([
+       ['opened', '最近阅读'],
+       ['new', '最新添加'],
+       ['title', '标题顺序'],
+     ])}</select></label>
+     <div class="switch">${glyph('list', 'list', '列表视图') + glyph('grid', 'grid', '卡片视图')}</div></div>
+     <div id="batch" hidden></div><div id="items"></div></div>`,
+    recent ? 'recent' : 'library',
   )
   bind('bring', importDialog)
-  $('#search').oninput = renderItems
+  $('#search').oninput = () => {
+    clearTimeout(searchTimer)
+    searchSequence++
+    searchTimer = setTimeout(renderItems, 200)
+  }
+  bind('discover', () => {
+    discover = !discover
+    $('#discover').classList.toggle('active', discover)
+    $('#discover span').textContent = discover ? '返回已添加' : '发现文献'
+    renderItems()
+  })
+  $('#sortOrder').onchange = renderItems
+  for (const mode of ['list', 'grid']) bind(mode, () => view(mode))
+  function view(mode) {
+    $('#items').classList.toggle('cards', mode === 'grid')
+    for (const key of ['list', 'grid']) $('#' + key).classList.toggle('active', mode === key)
+    localStorage.setItem('layout', mode)
+  }
+  view(localStorage.getItem('layout') === 'grid' ? 'grid' : 'list')
   renderFilters()
   renderItems()
 }
 function renderFilters() {
-  if (shared) return
   let f = $('#folder')?.value,
     t = $('#tag')?.value
   $('#filters').innerHTML =
-    `<div class="row between"><small>文献分类</small>${glyph('organize', 'settings', '管理分类')}</div>
- <label>${icon('folder')}<select aria-label="文件夹" id="folder">${options([[0, '所有文件夹'], ...names()], f)}</select></label>
- <label>${icon('tag')}<select aria-label="标签" id="tag">${options([[0, '所有标签'], ...lib.tags.map((t) => [t.id, t.name])], t)}</select></label>`
-  for (let id of ['folder', 'tag']) $('#' + id).onchange = renderItems
+    `<div class="row between"><small>分类</small>${glyph('organize', 'settings', '管理文件夹和标签')}</div>
+  <label>${icon('folder')}<select aria-label="文件夹" id="folder">${options([[0, '所有文件夹'], ...names()], f)}</select></label>
+  <label>${icon('tag')}<select aria-label="标签" id="tag">${options([[0, '所有标签'], ...lib.tags.map((t) => [t.id, t.name])], t)}</select></label>
+  <div class="shortcuts">${names()
+    .slice(0, 8)
+    .map(([id, label]) => btn('filter' + id, label, 'subtle', 'folder'))
+    .join('')}</div>`
+  for (const id of ['folder', 'tag']) $('#' + id).onchange = renderItems
+  for (const f of lib.folders)
+    bind('filter' + f.id, () => {
+      $('#folder').value = f.id
+      renderItems()
+    })
   bind('organize', () => categories())
 }
 function batch() {
-  let picked = all('.pick:checked').map((e) => +e.value)
+  const picked = all('.pick:checked').map((e) => +e.value)
   $('#batch').hidden = !picked.length
   $('#batch').innerHTML =
     `<b>已选 ${picked.length} 篇</b>${btn('compare', picked.length > 1 ? '对比分析' : '分析论文', 'link', 'chat') + btn('recommend', '推荐下一篇', 'link') + glyph('unselect', 'close', '取消选择')}`
@@ -149,70 +207,88 @@ function batch() {
   bind('compare', () => chat(null, picked, 'ANALYZE'))
   bind('recommend', () => chat(null, picked, 'RECOMMEND'))
 }
+const rowKey = (i) => i.id || 'paper' + i.paper
 function entry(i) {
-  let tags = shared
-    ? ''
-    : lib.tagsOf
-        .filter((t) => t.item === i.id)
-        .map((t) => `<span class="badge">${esc(lib.tags.find((x) => x.id === t.tag)?.name)}</span>`)
-        .join('')
-  let menu = shared
-    ? user.admin
-      ? btn('admin' + i.id, '管理资源', 'subtle', 'settings')
-      : ''
-    : btn('sort' + i.id, '整理文献', 'subtle', 'folder') +
-      btn('drop' + i.id, i.personal ? '删除私人文件' : '移出文献库', 'danger', 'bin')
+  const key = rowKey(i)
+  const tags = lib.tagsOf
+    .filter((t) => t.item === i.id)
+    .map((t) => `<span class="badge">${esc(lib.tags.find((x) => x.id === t.tag)?.name)}</span>`)
+    .join('')
+  const menu =
+    (i.id
+      ? btn('sort' + key, '整理文献', 'subtle', 'folder') +
+        btn('drop' + key, '移出文献库', 'danger', 'bin')
+      : '') + (i.paper && user.admin ? btn('admin' + key, '管理资源', 'subtle', 'settings') : '')
+  const authors = (i.authors || '').split(' · ')
+  const byline =
+    authors.slice(0, 2).join(' · ') + (authors.length > 2 ? ' 等 ' + authors.length + ' 人' : '')
+  const source = [i.arxiv ? 'arXiv ' + i.arxiv : i.doi || 'PDF', i.venue]
+    .filter(Boolean)
+    .join('   ·   ')
   return `<div class="paper-row">
- ${shared ? icon('file') : `<input type="checkbox" aria-label="选择 ${esc(i.title)}" class="pick" value="${i.id}">`}
- <div class="row-title">${btn('open' + i.id, (i.active === false ? '[已下架] ' : '') + i.title, 'title')}${tags}</div>
- <span class="origin">${esc(i.personal ? '私人 PDF' : i.arxiv || 'PDF')}</span>
- <span class="authors" title="${esc([i.authors, i.doi, i.venue].filter(Boolean).join(' · '))}">${esc(i.authors || '—')}</span>
- <time>${esc((shared ? i.venue : i.opened?.slice(0, 10)) || '—')}</time>
- ${menu ? `<details class="popup"><summary aria-label="更多操作" title="更多操作">${icon('more')}</summary><div>${menu}</div></details>` : ''}</div>`
+    ${i.id ? `<input type="checkbox" class="pick" aria-label="选择 ${esc(i.title)}" value="${i.id}" ${i.active === false ? 'disabled' : ''}>` : '<span></span>'}
+    <div class="row-title">${icon('file')}<div>${btn('open' + key, (i.active === false ? '[已下架] ' : '') + i.title, 'title')}
+    <div class="origin">${esc(source)}</div></div></div>
+    <span class="authors" title="${esc(i.authors)}">${esc(byline || '—')}</span>
+    <div class="tags">${tags || '—'}</div>
+    ${i.id ? `<time title="${esc(i.opened)}">${esc(i.opened?.slice(0, 10) || '未读')}</time>` : btn('join' + key, '添加', 'link', 'add')}
+    ${menu ? `<details class="popup"><summary aria-label="更多操作" title="更多操作">${icon('more')}</summary><div>${menu}</div></details>` : '<span></span>'}</div>`
 }
-function renderItems() {
-  if (!$('#items')) return
-  let folder = +($('#folder')?.value || 0),
+async function renderItems() {
+  const target = $('#items')
+  if (!target) return
+  const seq = ++searchSequence,
+    query = val('search'),
+    folder = +($('#folder')?.value || 0),
     tag = +($('#tag')?.value || 0)
-  let rows = (shared ? lib.shared : lib.items).filter(
+  const result =
+    query || discover ? await api('library?' + new URLSearchParams({ query, discover })) : lib
+  if (seq !== searchSequence || !target.isConnected) return
+  let rows = result.items.filter(
     (i) =>
-      [i.title, i.arxiv, i.authors, i.doi, i.venue]
-        .join(' ')
-        .toLowerCase()
-        .includes(val('search').toLowerCase()) &&
       (!recent || i.opened) &&
       (!folder || lib.foldersOf.some((x) => x.item === i.id && x.folder === folder)) &&
       (!tag || lib.tagsOf.some((x) => x.item === i.id && x.tag === tag)),
   )
+  if (val('sortOrder') === 'title') rows.sort((a, b) => a.title.localeCompare(b.title))
+  if (val('sortOrder') === 'new') rows.sort((a, b) => (b.id || 0) - (a.id || 0))
   $('#count').textContent = rows.length
-  $('#items').innerHTML =
-    `<div class="paper-row headings"><span></span><span>论文标题</span><span>来源 / 版本</span><span class="authors">作者</span><time>${shared ? '收录' : '最近阅读 ↓'}</time></div>` +
+  target.innerHTML =
+    `<div class="paper-row headings"><span></span><span>论文标题</span><span class="authors">作者</span><span class="tags">标签</span><time>最近阅读</time></div>` +
     rows.map(entry).join('') +
     (rows.length
       ? ''
-      : `<div class="empty">${icon('last')}<h2>${folder || tag || val('search') ? '未找到匹配的论文' : recent ? '还没有阅读记录' : '文献库为空'}</h2>${recent ? btn('browse', '浏览我的文献', 'link') : btn('newPaper', '导入论文', 'link')}</div>`)
+      : `<div class="empty">${icon('library')}<h2>${folder || tag || query ? '没有匹配的文献' : recent ? '还没有阅读记录' : '添加第一篇论文'}</h2>
+    ${recent ? btn('browse', '打开文献库', 'link') : btn('newPaper', '导入链接或 PDF', 'link', 'add')}</div>`)
   bind('browse', () => library())
   bind('newPaper', importDialog)
   all('.pick').forEach((e) => (e.onchange = batch))
   batch()
-  for (let i of rows) {
-    bind('open' + i.id, async () => {
-      let id = i.id
-      if (shared) {
-        id = await api('join/' + id, {})
-        lib = await api('library')
-      }
-      await read(id)
+  for (const i of rows) {
+    const key = rowKey(i)
+    async function join() {
+      if (i.id) return i.id
+      let id = await api('join/' + i.paper, {})
+      lib = await api('library')
+      return id
+    }
+    bind('open' + key, async () => read(await join()))
+    bind('join' + key, async () => {
+      await join()
+      renderItems()
+      notify('已添加到文献库')
     })
-    bind('sort' + i.id, () => categories(i.id))
-    bind('admin' + i.id, () => admin(i))
-    bind('drop' + i.id, async () => {
-      if (confirm('确认移除条目和阅读数据？私人文件将永久删除，聊天主体保留。')) {
-        await del('items/' + i.id)
-        if (lastItem === i.id) lastItem = null
-        lib = await api('library')
-        renderItems()
-      }
+    bind('sort' + key, () => categories(i.id))
+    bind('admin' + key, () => admin({ ...i, id: i.paper }))
+    bind('drop' + key, async () => {
+      const message = i.personal
+        ? '将永久删除上传的 PDF 文件及阅读记录，保留聊天。确定删除？'
+        : '移出此文献并删除个人阅读记录？聊天将保留。'
+      if (!confirm(message)) return
+      await del('items/' + i.id)
+      if (lastItem === i.id) lastItem = null
+      lib = await api('library')
+      renderItems()
     })
   }
 }
@@ -237,7 +313,9 @@ function admin(i) {
       }
       async function submit() {
         await api('admin/' + i.id, form)
-        await library(true)
+        dialog.close()
+        lib = await api('library')
+        renderItems()
       }
       if (action === 'DELETE') {
         let { token, impact: x } = await api('admin/' + i.id + '/preview', {})

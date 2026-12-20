@@ -9,16 +9,34 @@ function anchor(block, start = 0, last = block, end = book.view.blocks[last].tex
 function capture() {
   let s = getSelection()
   if (!s.rangeCount || s.isCollapsed) return
-  let r = s.getRangeAt(0),
-    a = r.startContainer.parentElement?.closest('.text'),
-    b = r.endContainer.parentElement?.closest('.text')
+  let r = s.getRangeAt(0)
   selection = null
+  if (book.view.fmt === 'PDF') {
+    const start = r.startContainer.parentElement?.closest('.textLayer')
+    if (!start || !start.contains(r.endContainer)) return notify('请在同一页内选择文字')
+    const i = Number(start.dataset.index)
+    const pair = pdfReader?.layouts.get(i)?.capture(r)
+    if (!pair) return notify('无法准确匹配这段文字，请缩短选区或框选图表')
+    selection = anchor(i, pair[0], i, pair[1])
+    return toolsAt(r)
+  }
+  let a = r.startContainer.parentElement?.closest('.text'),
+    b = r.endContainer.parentElement?.closest('.text')
   if (!a || !b || a.hidden || b.hidden) return
   selection = anchor(+a.dataset.index, r.startOffset, +b.dataset.index, r.endOffset)
   toolsAt(r)
 }
 function range(a) {
   if (a.fmt !== book.view.fmt || a.hash !== book.view.hash) return
+  if (a.fmt === 'PDF') {
+    if (
+      a.region ||
+      a.block !== a.last ||
+      book.view.blocks[a.block]?.text.slice(a.start, a.end) !== a.quote
+    )
+      return
+    return pdfReader?.layouts.get(a.block)?.range(a)
+  }
   let start = $('#text' + a.block)?.firstChild,
     end = $('#text' + a.last)?.firstChild
   if (
@@ -36,7 +54,6 @@ function range(a) {
 }
 function paint() {
   if (!CSS.highlights) return
-  CSS.highlights.clear()
   for (let [name, arr] of [
     ['annotations', book.marks],
     ['questions', book.chats],
@@ -47,18 +64,27 @@ function paint() {
 }
 async function jump(a) {
   if (a.fmt !== book.view.fmt) await read(lastItem, a.fmt)
+  if (!$('.page') || !book.view.blocks[a.block] || a.hash !== book.view.hash)
+    return notify('原文已变化，无法定位')
+  if (matchMedia('(max-width:990px)').matches) closePanel()
   if (a.region && a.hash === book.view.hash) {
     $('#block' + a.block).scrollIntoView({ block: 'center' })
     visualEditor(a.block, a.region.index, structuredClone(a))
     return
   }
+  if (a.fmt === 'PDF' && a.hash === book.view.hash) {
+    $('#block' + a.block)?.scrollIntoView({ block: 'start' })
+    await pdfReader?.reveal(a.block)
+  }
   let r = range(a)
-  if (!r) return notify('原文已变化，无法定位')
+  if (!r) return notify('无法准确定位到原文，请核对页码和内容')
   if ($('#text' + a.block).hidden) {
     $('#mode').value = 'APPEND'
     translations()
   }
-  $('#block' + a.block).scrollIntoView({ block: 'center' })
+  const panel = $('.page')
+  panel.scrollTop +=
+    r.getBoundingClientRect().top - panel.getBoundingClientRect().top - panel.clientHeight * 0.32
   CSS.highlights?.set('focus', new Highlight(r))
   selection = a
   $('#tools').hidden = true
@@ -66,7 +92,10 @@ async function jump(a) {
 function getPosition() {
   let panel = $('.page'),
     top = panel.getBoundingClientRect().top
-  let el = all('.block').find((b) => b.getBoundingClientRect().bottom > top) || $('.block')
+  const blocks = all('.block')
+  // Ignore a sliver of the preceding sheet at the edge of the PDF viewport.
+  const edge = top + (book.view.fmt === 'PDF' ? 4 : 0)
+  const el = blocks.find((b) => b.getBoundingClientRect().bottom > edge) || blocks.at(-1)
   return {
     fmt: book.view.fmt,
     hash: book.view.hash,
@@ -74,8 +103,21 @@ function getPosition() {
     ratio: Math.max(0, Math.min(1, (top - el.getBoundingClientRect().top) / el.offsetHeight)),
   }
 }
+function restorePosition(p) {
+  if (!p) return
+  const el = $('#block' + p.block),
+    panel = $('.page')
+  if (!el || p.hash !== book.view.hash) return notify('原文已更新，未自动跳转')
+  if (p.block === 0 && p.ratio === 0) {
+    panel.scrollTop = 0
+    return
+  }
+  panel.scrollTop +=
+    el.getBoundingClientRect().top - panel.getBoundingClientRect().top + el.offsetHeight * p.ratio
+}
 async function savePosition() {
   if (!user || !book || !$('.page') || !$('.block')) return
+  if (book.view.fmt === 'PDF' && !pdfReader?.ready) return
   let pos = getPosition()
   try {
     let response = await fetch('/api/read/' + lastItem + '/progress', {
@@ -120,19 +162,26 @@ function fullPlan() {
   $('#full span').textContent = started && todo.length && !running ? '继续全文翻译' : '全文翻译'
   return todo
 }
-function translations() {
+function translations(previewId = null) {
   fullPlan()
-  let arr = book.translations.filter((t) => JSON.parse(t.locator).hash === book.view.hash)
+  let arr = book.translations.filter((t) => {
+    const a = JSON.parse(t.locator)
+    return a.fmt === book.view.fmt && a.hash === book.view.hash
+  })
+  $('#displayOptions').hidden =
+    book.view.fmt === 'PDF' ||
+    !arr.some((t) => t.status === 'DONE' && t.language === user.profile.language)
   $('#translations').innerHTML = ''
   all('.inline').forEach((el) => el.remove())
   all('.text').forEach((el) => (el.hidden = false))
   let latest = new Map(),
     covered = new Set()
   for (let t of arr)
-    if (t.status === 'DONE' && t.language === user.profile.language) latest.set(t.locator, t)
+    if (t.id !== previewId && t.status === 'DONE' && t.language === user.profile.language)
+      latest.set(t.locator, t)
   for (let t of arr.slice().reverse()) {
     let a = JSON.parse(t.locator),
-      inline = book.view.fmt === 'HTML' && latest.get(t.locator) === t
+      inline = val('mode') !== 'SIDE' && book.view.fmt === 'HTML' && latest.get(t.locator) === t
     if (inline) {
       let el = document.createElement('div')
       el.className = 'inline translation'
@@ -170,14 +219,41 @@ function translations() {
 }
 async function translate(a, scope, model = modelId('readerModel')) {
   if (!a?.quote.trim()) throw Error('请先选择可提取的原文')
-  let current = book
-  tab('translations')
+  const current = book
+  if (scope === 'SELECTION') getSelection().removeAllRanges()
+  $('#tools').hidden = true
+  $('#translationPreview').hidden = true
+  if (scope !== 'FULL_PAPER') notify('正在翻译…')
   let result = await api('read/' + lastItem + '/translate', { anchor: a, scope, model })
   if (current !== book || !$('.page')) return
   book.translations.push(result)
-  translations()
-  tab('translations')
-  if (result.status !== 'DONE') throw Error('翻译失败，可在译文记录中重试')
+  translations(scope === 'FULL_PAPER' ? null : result.id)
+  if (result.status !== 'DONE') throw Error('翻译失败，可在翻译侧栏中重试')
+  if (scope !== 'FULL_PAPER') {
+    $('#notice').hidden = true
+    previewTranslation(result)
+  }
+}
+function previewTranslation(t) {
+  const pdf = book.view.fmt === 'PDF'
+  const el = $('#translationPreview')
+  el.hidden = false
+  el.innerHTML = `<div class="row"><strong class="grow">${icon('translate')} 译文</strong>${glyph('closePreview', 'close', '关闭译文')}</div>
+    <div class="prose">${esc(t.result)}</div>
+    <div class="row">${pdf ? btn('expandPreview', '放大查看', 'secondary') : btn('appendHere', '原文下方', 'secondary') + btn('replaceHere', '临时替换', 'secondary')}${btn('sideHere', '在侧栏查看', 'primary', 'panel')}</div>`
+  const choose = (mode) => {
+    $('#mode').value = mode
+    el.hidden = true
+    translations()
+    if (mode === 'SIDE') openPanel('translations')
+  }
+  bind('sideHere', () => choose('SIDE'))
+  bind('replaceHere', () => choose('REPLACE'))
+  bind('appendHere', () => choose('APPEND'))
+  bind('closePreview', () => (el.hidden = true))
+  bind('expandPreview', () =>
+    show('<div class="prose">' + esc(t.result) + '</div>', '译文', 'wide'),
+  )
 }
 function toolsAt(r) {
   let tools = $('#tools')
@@ -196,7 +272,21 @@ function toolsAt(r) {
       ? bounds.top - tools.offsetHeight - 8
       : Math.min(innerHeight - tools.offsetHeight - 8, bounds.bottom + 8)) + 'px'
 }
+function openPanel(id) {
+  const aside = $('.reader aside')
+  aside.hidden = false
+  tab(id)
+  $('#panelToggle').setAttribute('aria-expanded', 'true')
+}
+function closePanel() {
+  $('.reader aside').hidden = true
+  $('#panelToggle').setAttribute('aria-expanded', 'false')
+  all('.rail button').forEach((e) => e.classList.remove('active'))
+}
 function tab(id) {
+  all('.rail button').forEach((e) =>
+    e.classList.toggle('active', !$('.reader aside').hidden && e.dataset.target === id),
+  )
   all('[data-pane]').forEach((panel) => (panel.hidden = panel.dataset.pane !== id))
   all('.tabs button').forEach((b) => b.classList.toggle('active', b.id === id + 'Tab'))
 }
@@ -214,7 +304,7 @@ function noteEditor(n = {}) {
   bind('saveNote', async () => {
     await api('read/' + id + '/note', { note: n.id, title: val('nt'), body: val('nb') })
     await refreshBook()
-    tab('notes')
+    openPanel('notes')
   })
 }
 function markEditor(m = null, parent = null) {
@@ -242,6 +332,7 @@ async function addMark(kind, a, body, highlight) {
   sidebar()
   paint()
   tab('history')
+  if ($('.reader aside').hidden) notify(kind === 'HIGHLIGHT' ? '已高亮' : '评论已保存')
 }
 function sidebar() {
   let base = 'read/' + lastItem + '/',
@@ -269,11 +360,11 @@ function sidebar() {
     bind('jump' + i, () => jump(loc))
     if (m.title) {
       let open = async () => {
-        if (!loc.region && (loc.fmt !== book.view.fmt || range(loc))) await jump(loc)
+        if (!loc.region) await jump(loc)
         await chat(m.id)
       }
       bind('continue' + i, open)
-      if (range(loc) || (loc.region && loc.hash === book.view.hash)) {
+      if (loc.fmt === book.view.fmt && loc.hash === book.view.hash && book.view.blocks[loc.block]) {
         $('#block' + loc.block + ' .pins').insertAdjacentHTML(
           'beforeend',
           glyph('pin' + i, 'comment', m.title),
@@ -313,19 +404,13 @@ function sidebar() {
   }
 }
 function blockHTML(b, i) {
-  let pdf = b.kind === 'page',
-    heading = b.kind.startsWith('h'),
+  let heading = b.kind.startsWith('h'),
     object = ['table', 'math', 'figure'].includes(b.kind)
-  let imageActions = Array.from({ length: pdf ? 1 : b.images.length }, (_, n) =>
-    btn(
-      'visual' + i + 'x' + n,
-      pdf ? '框选图表' : '框选图片' + (b.images.length > 1 ? n + 1 : ''),
-      'subtle',
-      'mark',
-    ),
+  let imageActions = Array.from({ length: b.images.length }, (_, n) =>
+    btn('visual' + i + 'x' + n, '框选图片' + (b.images.length > 1 ? n + 1 : ''), 'subtle', 'mark'),
   ).join('')
   let tools = b.text
-    ? btn('para' + i, pdf ? '翻译本页' : '翻译', 'subtle', 'translate') +
+    ? btn('para' + i, '翻译', 'subtle', 'translate') +
       btn('explain' + i, object ? '解释对象' : '解释', 'subtle', 'chat')
     : '<small>无法可靠提取文字，请查看原文。</small>'
   let formulas =
@@ -336,14 +421,57 @@ function blockHTML(b, i) {
           .join('')
   return `<div class="block ${heading ? 'heading' : ''}" id="block${i}" data-index="${i}">
  <div class="pins"></div>
- ${pdf ? btn('pdf' + i, '查看 PDF 第 ' + (i + 1) + ' 页', 'link', 'file') : ''}
  ${(b.images || []).map((src) => `<img loading="lazy" src="${esc(src)}" alt="论文插图">`).join('')}
- <div class="text ${b.kind === 'page' ? 'sheet' : esc(b.kind)}" id="text${i}" data-index="${i}">${esc(b.text)}</div>
+ <div class="text ${esc(b.kind)}" id="text${i}" data-index="${i}">${esc(b.text)}</div>
  <div class="block-actions ${object || !b.text ? 'visible' : ''}">${tools + formulas + imageActions}</div></div>`
+}
+// Keep the live document, selection and scroll position while a second asset arrives.
+function watchFormats(id, data) {
+  if (!data.paper.paper || data.formats.length !== 1) return
+  const bar = $('.readerbar .switch')
+  const other = data.view.fmt === 'PDF' ? 'HTML' : 'PDF'
+  const button = document.createElement('button')
+  button.id = 'pendingFormat'
+  const current = () => bar.isConnected && data === book
+  function display(text, action) {
+    if (!button.isConnected) bar.append(button)
+    button.textContent = text
+    button.disabled = !action
+    button.onclick = action
+  }
+  async function check() {
+    if (!current()) return
+    try {
+      const state = await api('read/' + id + '/formats')
+      if (!current() || !state.ref) return
+      if (state.formats.includes(other)) {
+        data.formats = state.formats
+        bar.innerHTML = data.formats
+          .map((f) => btn(f, f, f === data.view.fmt ? 'active' : ''))
+          .join('')
+        for (const f of data.formats) bind(f, () => read(id, f))
+      } else if (state.pending) {
+        display(other + ' 下载中…', null)
+        setTimeout(check, 1800)
+      } else {
+        display('重试 ' + other, async () => {
+          display(other + ' 下载中…', null)
+          try {
+            await api('import', { input: state.ref })
+          } finally {
+            check()
+          }
+        })
+      }
+    } catch {
+      if (current()) display('刷新格式', check)
+    }
+  }
+  check()
 }
 let loading = 0
 async function read(id, fmt) {
-  let request = ++loading
+  const request = ++loading
   await savePosition()
   clearTimeout(saveTimer)
   let data = await api('read/' + id + (fmt ? '?fmt=' + encodeURIComponent(fmt) : ''))
@@ -354,64 +482,102 @@ async function read(id, fmt) {
   let view = data.view,
     pdf = view.fmt === 'PDF'
   history.replaceState(null, '', '/?read=' + id + '&fmt=' + view.fmt)
+  const panes = [
+    ['history', '标注', 'mark'],
+    ['translations', '翻译', 'translate'],
+    ['notes', '笔记', 'note'],
+  ]
+  document.title = data.paper.title + ' · PaperReader'
+  const outline = `<select id="toc" aria-label="章节目录"><option value="">章节目录</option>${options(view.blocks.flatMap((b, i) => (b.kind.startsWith('h') ? [[i, b.text]] : [])))}</select>`
   page(
-    `<div class="readerbar">${glyph('backLib', 'back', '返回文献库')}<b title="${esc(data.paper.title)}">${esc(data.paper.title)}</b>
- <div class="switch">${data.formats.map((f) => btn(f, f, f === view.fmt ? 'active' : '')).join('')}</div>
- ${btn('academic', '发表与评审', 'subtle') + btn('analyze', '分析本文', 'primary', 'chat')}</div>
- <div class="reader"><div class="reading">
- <div class="reading-tools"><select id="toc" aria-label="章节与位置"><option value="">章节与位置</option>${options(view.blocks.flatMap((b, i) => (pdf || b.kind.startsWith('h') ? [[i, pdf ? '第 ' + (i + 1) + ' 页' : b.text]] : [])))}</select>
- ${pdf ? btn('pdfView', '原版 PDF', 'subtle', 'file') : ''}</div><article class="page"></article></div>
- <aside><div class="tabs">${btn('historyTab', '标注') + btn('translationsTab', '翻译') + btn('notesTab', '笔记')}</div>
- <div data-pane="history" id="history"></div>
- <div data-pane="translations"><div class="stack">${modelSelect('readerModel')}<select id="mode" aria-label="译文显示" ${pdf ? 'hidden' : ''}>${options(
-   [
-     ['APPEND', '附加译文'],
-     ['REPLACE', '临时替换原文'],
-   ],
-   user.profile.mode,
- )}</select>${btn('full', '全文翻译', 'secondary', 'translate')}<small id="progress"></small></div><div id="translations"></div></div>
- <div data-pane="notes" id="notes"></div></aside></div>
- <div id="tools" hidden>${btn('highlight', '高亮', '', 'mark') + btn('comment', '评论', '', 'comment') + btn('translate', '翻译', '', 'translate') + btn('ask', '提问', '', 'chat')}</div>`,
+    `<div class="readerbar"><div class="paper-name">${glyph('backLib', 'back', '返回文献库')}<b title="${esc(data.paper.title)}">${esc(data.paper.title)}</b></div>
+    <div class="switch">${data.formats.map((f) => btn(f, f, f === view.fmt ? 'active' : '')).join('')}</div>
+    <div class="reading-actions">${btn('academic', '发表与评审', 'subtle', 'info') + btn('analyze', '分析本文', 'ai', 'chat') + glyph('panelToggle', 'panel', '展开或收起侧栏')}</div></div>
+    <div class="reader"><div class="reading ${pdf ? 'pdf-reader' : 'html-reader'}">
+    ${pdf ? pdfBar(view.blocks.length) : '<div class="reading-tools">' + outline + glyph('smaller', 'minus', '缩小文字') + glyph('larger', 'add', '放大文字') + '</div>'}
+    <article class="page"></article></div>
+    <aside hidden><div class="tabs">${panes.map(([key, label]) => btn(key + 'Tab', label)).join('') + glyph('closePane', 'close', '收起侧栏')}</div>
+    <div data-pane="history" id="history"></div>
+    <div data-pane="translations"><div class="stack">${modelSelect('readerModel') + btn('full', '全文翻译', 'secondary', 'translate')}<small id="progress"></small>
+    <label id="displayOptions" hidden>译文显示<select id="mode" aria-label="译文显示">${options(
+      [
+        ['SIDE', '仅侧栏'],
+        ['APPEND', '原文下方'],
+        ['REPLACE', '临时替换原文'],
+      ],
+      'SIDE',
+    )}</select></label>
+    </div><div id="translations"></div></div>
+    <div data-pane="notes" id="notes"></div></aside>
+    <div class="rail">${panes.map(([key, label, image]) => glyph('rail' + key, image, label)).join('')}${glyph('readerChat', 'chat', '研究助手')}</div></div>
+    <div id="translationPreview" hidden></div>
+    <div id="tools" hidden>${btn('highlight', '高亮', '', 'mark') + btn('comment', '评论', '', 'comment') + btn('translate', '翻译', '', 'translate') + btn('ask', '提问', '', 'chat')}</div>`,
     'last',
   )
   bind('backLib', () => library())
-  for (let k of ['history', 'translations', 'notes']) bind(k + 'Tab', () => tab(k))
+  for (const [key] of panes) {
+    const rail = $('#rail' + key)
+    rail.dataset.target = key
+    bind('rail' + key, () => (rail.classList.contains('active') ? closePanel() : openPanel(key)))
+    bind(key + 'Tab', () => tab(key))
+  }
+  bind('readerChat', () => chat(globalChat || null))
+  bind('closePane', closePanel)
+  bind('panelToggle', () => ($('.reader aside').hidden ? openPanel('history') : closePanel()))
   let panel = $('.page')
   panel.style.fontSize = user.profile.font + 'px'
-  panel.innerHTML = `<div class="paper-text">${pdf ? '<small>逐页提取文本 · 排版以 PDF 原件为准。扫描件或乱码无法可靠定位。</small>' : ''}${view.blocks.map(blockHTML).join('')}</div>`
-  $('#toc').onchange = (e) => {
-    if (e.target.value) $('#block' + e.target.value)?.scrollIntoView()
+  panel.innerHTML = `<div class="paper-text">${view.blocks.map(pdf ? pdfPage : blockHTML).join('')}</div>`
+  if (!pdf) {
+    $('#toc').onchange = (e) => {
+      if (e.target.value) $('#block' + e.target.value)?.scrollIntoView()
+    }
+    for (const [id, by] of [
+      ['smaller', -1],
+      ['larger', 1],
+    ])
+      bind(id, () => {
+        const pos = getPosition()
+        panel.style.fontSize = clamp(parseInt(panel.style.fontSize) + by, 12, 36) + 'px'
+        restorePosition(pos)
+      })
   }
   panel.onmouseup = capture
   panel.onkeyup = capture
-  panel.ontouchend = () => setTimeout(capture, 80)
+  panel.ontouchend = () =>
+    setTimeout(() => {
+      if (panel.isConnected) capture()
+    }, 80)
   panel.onmousedown = (e) => {
     if (!e.target.closest('button')) {
       selection = null
       $('#tools').hidden = true
     }
   }
+  const pdfUrl = '/api/read/' + id + '/pdf?hash=' + view.hash
   function original(i) {
-    let url = '/api/read/' + id + '/pdf#page=' + (i + 1)
+    let url = pdfUrl + '#page=' + (i + 1)
     show(
       `<iframe title="PDF 原页" class="pdf" src="${url}"></iframe><a target="_blank" href="${url}">新窗口查看原文 ↗</a>`,
       '论文原件',
       'wide',
     )
   }
-  bind('pdfView', () => original(getPosition().block))
+  bind('pdfView', () => original(pdfReader?.ready ? getPosition().block : 0))
   for (let f of data.formats) bind(f, () => read(id, f))
-  view.blocks.forEach((b, i) => {
-    bind('para' + i, () => translate(anchor(i), 'PARAGRAPH'))
-    bind('explain' + i, () => chat(null, [], 'EXPLAIN', anchor(i)))
-    Array.from({ length: pdf ? 1 : b.images.length }, (_, n) =>
-      bind('visual' + i + 'x' + n, () => visualEditor(i, n)),
-    )
-    b.formulas?.forEach((f, n) =>
-      bind('formula' + i + 'x' + n, () => chat(null, [], 'EXPLAIN', anchor(i, f.start, i, f.end))),
-    )
-    bind('pdf' + i, () => original(i))
-  })
+  watchFormats(id, data)
+  if (!pdf)
+    view.blocks.forEach((b, i) => {
+      bind('para' + i, () => translate(anchor(i), 'PARAGRAPH'))
+      bind('explain' + i, () => chat(null, [], 'EXPLAIN', anchor(i)))
+      Array.from({ length: b.images.length }, (_, n) =>
+        bind('visual' + i + 'x' + n, () => visualEditor(i, n)),
+      )
+      b.formulas?.forEach((f, n) =>
+        bind('formula' + i + 'x' + n, () =>
+          chat(null, [], 'EXPLAIN', anchor(i, f.start, i, f.end)),
+        ),
+      )
+    })
   bind('highlight', () => addMark('HIGHLIGHT', selection, '高亮'))
   bind('comment', () => markEditor())
   bind('ask', () => {
@@ -421,7 +587,7 @@ async function read(id, fmt) {
   })
   bind('translate', () => translate(selection, 'SELECTION'))
   bind('analyze', () => chat(null, [id], 'ANALYZE'))
-  $('#mode').onchange = translations
+  $('#mode').onchange = () => translations()
   bind('full', async () => {
     let button = $('#full'),
       model = modelId('readerModel') ?? models.configs.find((m) => m.is_default)?.id ?? 0
@@ -464,16 +630,12 @@ async function read(id, fmt) {
   paint()
   tab('history')
   let p = JSON.parse(data.progress[0]?.locator || 'null')
-  if (p) {
-    let el = $('#block' + p.block)
-    if (el && p.hash === view.hash)
-      panel.scrollTop +=
-        el.getBoundingClientRect().top -
-        panel.getBoundingClientRect().top +
-        el.offsetHeight * p.ratio
-    else notify('原文已更新，未自动跳转')
-  }
+  closePanel()
+  if (pdf) await embedPdf(panel, view, pdfUrl, p)
+  else restorePosition(p)
+  if (!panel.isConnected) return
   panel.onscroll = () => {
+    pdfReader?.update()
     clearTimeout(saveTimer)
     saveTimer = setTimeout(savePosition, 350)
     $('#tools').hidden = true

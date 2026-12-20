@@ -14,19 +14,12 @@ async function settings() {
  <div class="setting-section"><h2>阅读偏好</h2>
  <label>回答与翻译语言 ${field('language', '语言')}</label>
  <label>正文字号 ${field('font', '12 – 36', 'number')}</label>
- <label>HTML 翻译显示 <select id="mode">${options(
-   [
-     ['APPEND', '附加译文'],
-     ['REPLACE', '临时替换整段'],
-   ],
-   p.mode,
- )}</select></label>
  <div class="actions">${btn('prefs', '保存偏好', 'primary')}</div></div>
  <div class="setting-section"><div class="row between"><h2>模型</h2>${btn('newModel', '添加模型', 'secondary', 'add')}</div>
  ${rows.map((c) => `<div class="entry row"><div class="grow"><b>${esc(c.model)}</b><br><small>${esc(c.endpoint)}</small></div>${c.is_default ? '<span class="badge">默认</span>' : btn('default' + c.id, '设为默认', 'link')}${c.id ? glyph('remove' + c.id, 'bin', '删除模型') : ''}</div>`).join('') || '<p>未配置可用模型。</p>'}
  <small>个人密钥加密保存，写入后不可查看。你可以在每次提问前切换模型。</small></div>
  <div class="setting-section"><h2>数据与隐私</h2><p>本地 PDF 仅自己可见。远程导入的文献进入共享库。发起翻译或问答时，所需内容将发送到你选择的模型。</p>
- <div class="row">${btn('myFiles', '管理个人文献', 'secondary') + btn('myChats', '查看会话与授权', 'secondary') + (user.admin ? btn('audit', '审计与清理记录', 'secondary') + btn('roles', '角色管理', 'secondary') : '')}</div></div></div>`,
+ <div class="row">${btn('myFiles', '管理文献', 'secondary') + btn('myChats', '查看会话与授权', 'secondary') + (user.admin ? btn('audit', '审计与清理记录', 'secondary') + btn('roles', '角色管理', 'secondary') : '')}</div></div></div>`,
     'settings',
   )
   bind('myFiles', () => library())
@@ -34,7 +27,7 @@ async function settings() {
   $('#language').value = p.language
   $('#font').value = p.font
   bind('prefs', async () => {
-    await api('settings', { language: val('language'), font: +val('font'), mode: val('mode') })
+    await api('settings', { language: val('language'), font: +val('font'), mode: p.mode })
     user = await api('me')
     notify('偏好已保存')
   })

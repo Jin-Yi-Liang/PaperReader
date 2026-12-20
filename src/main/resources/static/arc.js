@@ -200,3 +200,15 @@ reducedMotion.addEventListener('change', syncMotion)
 
 resizeArc()
 syncMotion()
+
+// Curves form the two edges of a folded sheet.
+for (let i = 0; i < 62; i++) {
+  const t = i / 61
+  const curve = document.createElementNS('http://www.w3.org/2000/svg', 'path')
+  curve.setAttribute(
+    'd',
+    `M ${30 + 182 * t} ${314 - 230 * t} C ${230 + 119 * t} ${60 + 75 * t} ${337 - 55 * t} ${518 - 340 * t} ${408 + 20 * t} ${370 - 255 * t} S ${555 + 90 * t} ${61 + 95 * t} ${725 - 140 * t} ${232 + 172 * t} C ${576 + 32 * t} ${193 + 85 * t} ${547 - 60 * t} ${490 - 96 * t} ${370 - 20 * t} ${445 - 129 * t} Q ${240 - 47 * t} ${331 - 222 * t} ${30 + 182 * t} ${314 - 230 * t}Z`,
+  )
+  curve.setAttribute('stroke', `hsl(${237 + 16 * t} 60% ${43 + 29 * t}%)`)
+  $('#leaves').append(curve)
+}

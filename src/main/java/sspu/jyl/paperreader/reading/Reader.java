@@ -41,9 +41,37 @@ public record Reader(Database db, Documents docs, ObjectMapper json) {
             uid));
   }
 
+  // This endpoint does not parse the document or touch the last-opened timestamp.
+  @GetMapping("/formats")
+  public Object formats(@RequestAttribute long uid, @PathVariable long id) {
+    Object paper = docs.item(uid, id).get("paper");
+    var sources =
+        db.rows(
+            "select concat(native_id,version) ref from source where paper=? and platform='ARXIV'",
+            paper);
+    boolean pending =
+        !sources.isEmpty()
+            && !db.rows(
+                    "select id from import_task where paper=? and status='RUNNING' limit 1", paper)
+                .isEmpty();
+    return Map.of(
+        "ref",
+        sources.isEmpty() ? "" : sources.get(0).get("ref"),
+        "pending",
+        pending,
+        "formats",
+        docs.assets(uid, id).stream().map(a -> a.get("fmt")).toList());
+  }
+
   @GetMapping(value = "/pdf", produces = "application/pdf")
-  public byte[] pdf(@RequestAttribute long uid, @PathVariable long id) throws IOException {
-    return docs.bytes(docs.asset(uid, id, "PDF"));
+  public byte[] pdf(
+      @RequestAttribute long uid,
+      @PathVariable long id,
+      @RequestParam(required = false) String hash)
+      throws IOException {
+    var asset = docs.asset(uid, id, "PDF");
+    require(hash == null || hash.equals(asset.get("hash")), "论文已更新，请重新打开");
+    return docs.bytes(asset);
   }
 
   public record Position(String fmt, String hash, int block, double ratio) {}

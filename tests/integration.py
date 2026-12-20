@@ -45,7 +45,7 @@ def call(s, path, data=None, method=None, deny=False, **kw):
         method or ("POST" if data is not None or kw else "GET"),
         URL + path,
         json=data,
-        timeout=120,
+        timeout=480 if path == "import" else 120,
         **kw,
     )
     if deny:
@@ -114,12 +114,23 @@ assert (
     sql(f"select count(*) from item where uid in ({uid},{other}) and paper={paper}")
     == "2"
 )
+# The format poll is read-only and requires the caller's own item, even for public papers.
+opened = sql(f"select opened from item where id={first}")
+state = call(a, f"read/{first}/formats")
+assert state["ref"] == ref and state["formats"]
+assert sql(f"select opened from item where id={first}") == opened
+call(b, f"read/{first}/formats", deny=True)
 v1, v3 = [call(a, "import", {"input": "2512.24601v" + str(v)}) for v in (1, 3)]
 assert (
     v1 != v3
     and sql(f"select count(distinct paper) from item where id in ({v1},{v3})") == "2"
 )
-print("version identity passed")
+catalog = call(b, "library?query=2512.24601")
+assert "shared" not in catalog and len(catalog["items"]) == 2
+assert all(hit["id"] is None for hit in catalog["items"])
+assert len(call(b, "library?query=2402.08954")["items"]) == 1
+assert len(call(b, "library")["items"]) == 1
+print("version identity and unified search passed")
 direct = "https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf"
 remote = call(a, "import", {"input": direct})
 assert call(a, "import", {"input": direct}) == remote
@@ -132,6 +143,15 @@ path = Path(os.environ["STORAGE"]) / sql(
 )
 assert path.is_file()
 call(b, f"read/{private}/pdf", deny=True)
+call(b, f"read/{private}/formats", deny=True)
+assert call(a, f"read/{private}/formats") == {
+    "ref": "",
+    "pending": False,
+    "formats": ["PDF"],
+}
+call(a, f"read/{private}/pdf?hash=expired", deny=True)
+assert len(call(a, "library?query=private.pdf")["items"]) == 1
+assert not call(b, "library?query=private.pdf")["items"]
 call(b, "ask", {"goal": "CHAT", "items": [private], "question": "read"}, deny=True)
 call(a, "category", {"type": "folder", "name": "root"})
 root = call(a, "library")["folders"][0]["id"]
@@ -247,6 +267,7 @@ call(
 )
 call(a, action, params={"action": "DISABLE", "reason": "test withdrawal"})
 call(a, f"read/{v3}", deny=True)
+call(a, f"read/{v3}/formats", deny=True)
 call(a, action, params={"action": "ENABLE", "reason": "test recovery"})
 call(
     a,

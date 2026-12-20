@@ -10,7 +10,15 @@ Spring Boot 3.5、Java 17、MySQL 8、Flyway 与原生浏览器前端。按身�
 bash tests/accept.sh --serve
 ```
 
-打开 [本机阅读室](http://127.0.0.1:19230/)，填写用户名和至少 8 个字符的密码，点「注册」。右上角「导入文献」支持 arXiv 编号、链接或私人 PDF，试用脚本额外允许 www.w3.org 的 PDF 直链。侧栏展开文献分类，行末菜单整理文献，勾选多篇后可分析或推荐。打开正文并划选文字即可操作。登录页可拖动轮播或使用方向键。
+打开 [本机阅读室](http://127.0.0.1:19230/)，点「注册」，填写用户名和至少 8 个字符的密码，再点「注册并登录」。登录页保留可拖动、可用方向键控制的轮播。
+
+### 文献库与阅读器
+
+- 「导入文献」支持 arXiv 编号、链接、本地 PDF 和允许站点的 PDF 直链。试用脚本额外允许 www.w3.org 的 PDF 直链。本地文件只归上传者。侧栏可按文件夹和标签筛选，行末菜单可整理文献，勾选多篇后可分析或推荐。
+- 文献库把上传文件和添加的论文放在同一个列表。按 `/` 搜索，或点「发现文献」查看还未添加的版本。已添加版本只出现一次。打开搜索命中项会添加到个人库，单纯搜索不会让它进入全库分析的授权范围。
+- arXiv 导入先确定版本，再并行下载原生 HTML 和 PDF。首份校验并入库后即可阅读。第二份到达时只更新格式按钮，不切换正文。缺一种格式时可在阅读器重试，已有文件不会被覆盖。下载中可以离开页面，任务由当前 Spring 进程执行。重启后可用重试补缺。普通直链和上传只处理 PDF。
+- HTML 和 PDF 分别记录阅读进度。PDF.js 随应用提供，按可视范围渲染原版页面，支持跳页、缩放和适宽。文字层与后端页内文本可可靠对应时支持选区标注、翻译和问答。扫描件或定位不可靠时可看原页或框选图表。浏览器原生查看器可另行打开，原生查看器内不记录选区或进度。
+- 阅读工具侧栏初始收起。点击标注、翻译或笔记图标展开。段落和选区翻译先预览结果，HTML 可选原文下方、临时替换或侧栏，PDF 可放大查看或放入侧栏。选区问答限 HTML 同一段或 PDF 同一页。
 
 脚本每次新建独立的临时 MySQL 与存储目录，仅在本机启动确定性模拟模型，回答会带 mock 前缀。服务启动时会打印测试目录。Ctrl+C 结束，目录留作排查，不自动复用。端口冲突可在命令前加 `LOCAL_PORT=其他端口`。实验版的 papers 和 .env 不会被读取。
 
@@ -35,7 +43,7 @@ INSERT INTO user_role (uid, role_name)
 SELECT id, 'ADMIN' FROM account WHERE username = '已核验的用户名';
 ```
 
-后续可在管理员设置中调整其他账号的角色。共享资源管理入口在共享论文行末。替换用于同一 arXiv 版本的 PDF 修复。新版本和发生内容变化的普通 URL 请重新导入。物理删除需先预览并再次确认。
+后续可在管理员设置中调整其他账号的角色。用搜索或「发现文献」找到目标论文，在行末菜单选择「管理资源」。替换用于同一 arXiv 版本的 PDF 修复。新版本和发生内容变化的普通 URL 请重新导入。物理删除需先预览并再次确认。
 
 ## 测试
 
@@ -50,7 +58,8 @@ PYTHON=.venv/bin/python bash tests/accept.sh
 
 ## 源码走读
 
-- `static/reader.js` 的 capture 生成选区，`static/conversation.js` 发出 POST /api/ask。
+- `library/Importer.java` 处理身份和条目，`ImportTransfers.java` 并发调度，`EditionStore.java` 提交文件和版本，`static/reader.js` 的 watchFormats 更新可用格式。
+- `static/pdf.js` 的 pdfMapping 在 PDF.js 文字层与 PDFBox 页内文本间转换位置。`static/reader.js` 的 capture 生成选区，`static/conversation.js` 发出 POST /api/ask。
 - `agent/Conversations.java` 确认会话归属和固定位置，展开个人条目并建立授权。资源快照不能替代授权。
 - `agent/Execution.java` 创建尝试并调度。`agent/Access.java` 校验授权、版本和可复用历史，`reading/Documents.java` 读取原文。
 - `agent/AgentRuntime.java` 隔离模型调用，默认实现为 `infra/ChatAdapter.java`。成功后 Execution 在事务内保存可见消息、引用和运行索引。

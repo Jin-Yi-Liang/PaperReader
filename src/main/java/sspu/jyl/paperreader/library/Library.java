@@ -17,22 +17,49 @@ public record Library(Database db) {
 (select group_concat(venue) from publication where paper=p.id) venue
 """;
 
+  // A search returns one row per edition. An unsaved hit has a paper id but no personal id.
+  // Ownership always comes from the session, including on the left side of the outer join.
   @GetMapping("/library")
-  public Object list(@RequestAttribute long uid) {
+  public Object list(
+      @RequestAttribute long uid,
+      @RequestParam(defaultValue = "") String query,
+      @RequestParam(defaultValue = "false") boolean discover) {
+    String term = query.strip().toLowerCase(Locale.ROOT);
+    require(term.length() <= 500, "搜索内容过长");
+    String owned =
+        """
+        select i.id,i.paper,i.personal,i.opened,coalesce(p.title,f.title) title,p.active
+        """
+            + META
+            + """
+              from item i left join personal f on f.id=i.personal and f.uid=i.uid
+              left join paper p on p.id=i.paper where i.uid=?
+              """;
+    var args = new ArrayList<Object>();
+    args.add(uid);
+    if (discover || !term.isEmpty()) {
+      owned +=
+          """
+          union all
+          select null,p.id,null,null,p.title,p.active
+          """
+              + META
+              + """
+                from paper p where (p.active or ?) and not exists
+                (select 1 from item i where i.uid=? and i.paper=p.id)
+                """;
+      args.add(db.admin(uid));
+      args.add(uid);
+    }
+    String sql = "select * from (" + owned + ") as catalog";
+    if (!term.isEmpty()) {
+      sql += " where locate(?,lower(concat_ws(' ',title,authors,arxiv,doi,venue)))>0";
+      args.add(term);
+    }
+    sql += " order by id is null, opened desc, id desc, paper desc";
     return Map.of(
         "items",
-        db.rows(
-            "select i.*,coalesce(p.title,f.title) title,p.active"
-                + META
-                + " from item i left join personal f on f.id=i.personal left join paper p on"
-                + " p.id=i.paper where i.uid=? order by opened desc,i.id desc",
-            uid),
-        "shared",
-        db.rows(
-            "select p.id,p.title,p.active"
-                + META
-                + " from paper p where active or ? order by p.id desc",
-            db.admin(uid)),
+        db.rows(sql, args.toArray()),
         "folders",
         db.rows("select * from folder where uid=?", uid),
         "tags",

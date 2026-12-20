@@ -20,6 +20,7 @@ public class SessionGate extends OncePerRequestFilter {
           "/app.css",
           "/catalog.js",
           "/reader.js",
+          "/pdf.js",
           "/conversation.js",
           "/arc.js",
           "/account.js",
@@ -41,6 +42,7 @@ public class SessionGate extends OncePerRequestFilter {
   }
 
   private static String policy(String path, String method) {
+    if (path.startsWith("/webjars/pdfjs-dist/")) return "reader:manage";
     String[] parts = path.split("/");
     if (parts.length < 3) return null;
     return switch (parts[2]) {
@@ -68,8 +70,8 @@ public class SessionGate extends OncePerRequestFilter {
     p.setHeader("X-Content-Type-Options", "nosniff");
     p.setHeader(
         "Content-Security-Policy",
-        "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https://arxiv.org;"
-            + " object-src "
+        "default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' blob: data:; img-src"
+            + " 'self' blob: data: https://arxiv.org; object-src "
             + (pdf ? "'self'" : "'none'")
             + "; frame-ancestors "
             + (pdf ? "'self'" : "'none'")

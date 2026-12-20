@@ -10,7 +10,7 @@ const esc = (v) =>
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;')
 const btn = (id, label, style = '', symbol = '') =>
-  `<button id="${id}" class="${style}">${symbol ? icon(symbol) : ''}<span>${esc(label)}</span></button>`
+  `<button id="${id}" class="${style}" aria-label="${esc(label)}">${symbol ? icon(symbol) : ''}<span>${esc(label)}</span></button>`
 const glyph = (id, symbol, label) =>
   `<button id="${id}" class="icon" title="${esc(label)}" aria-label="${esc(label)}">${icon(symbol)}</button>`
 const options = (arr, selected) =>
@@ -63,6 +63,7 @@ async function api(path, data, method) {
 const del = (path) => api(path, undefined, 'DELETE')
 function show(html, title = '', mode = '') {
   clearTimeout(poll)
+  if ($('#tools') && mode === 'floating') $('#tools').hidden = true
   dialog.className = mode
   $('dialog .modal-head b').innerHTML = (mode === 'floating' ? icon('drag') : '') + esc(title)
   $('dialog section').innerHTML = html
@@ -73,12 +74,17 @@ function show(html, title = '', mode = '') {
   dialog.scrollTop = 0
 }
 function page(html, active) {
+  if (active !== 'last') document.title = 'PaperReader · 论文阅读室'
   if (active !== 'last' && user) {
     loading++
     clearTimeout(saveTimer)
     savePosition()
     history.replaceState(null, '', '/')
   }
+  pdfReader?.close()
+  pdfReader = null
+  CSS.highlights?.clear()
+  document.body.classList.toggle('in-reader', active === 'last')
   document.body.classList.toggle('signed', !!user)
   document.body.classList.remove('drawer')
   $('#filters').innerHTML = ''
@@ -102,20 +108,41 @@ function login() {
   $('#identity').replaceChildren()
   document.body.classList.remove('compact')
   page(`<div class="login">
- <h1>登录 PaperReader</h1>
+ <img src="/brand.svg" width="36" height="36" alt="PaperReader">
+ <h1>欢迎回来</h1><p>登录你的 PaperReader 文献库</p>
  <form id="credentials">
  <label>用户名<input id="username" required placeholder="你的用户名" autocomplete="username"></label>
  <label>密码<input id="password" required type="password" placeholder="至少 8 个字符" autocomplete="current-password"></label>
  <button class="primary" id="signin">登录</button></form>
- <p>还没有账号？${btn('signup', '注册', 'link')}</p></div>`)
+ <p><span id="authHint">还没有账号？</span>${btn('signup', '注册', 'link')}</p></div>`)
+  let registering = false
+  bind('signup', () => {
+    registering = !registering
+    $('.login h1').textContent = registering ? '创建账号' : '欢迎回来'
+    $('.login h1+p').textContent = registering
+      ? '开始整理你的论文和阅读笔记'
+      : '登录你的 PaperReader 文献库'
+    $('#signin').textContent = registering ? '注册并登录' : '登录'
+    $('#authHint').textContent = registering ? '已有账号？' : '还没有账号？'
+    $('#signup span').textContent = registering ? '返回登录' : '注册'
+    $('#signup').setAttribute('aria-label', $('#signup span').textContent)
+    $('#password').autocomplete = registering ? 'new-password' : 'current-password'
+    $('#username').focus()
+  })
   $('#credentials').onsubmit = async (e) => {
     e.preventDefault()
-    await enter('login')
-  }
-  bind('signup', () => enter('register'))
-  async function enter(action) {
-    await api(action, { username: val('username'), password: $('#password').value })
-    await start()
+    const submit = $('#signin'),
+      toggle = $('#signup')
+    submit.disabled = toggle.disabled = true
+    try {
+      await api(registering ? 'register' : 'login', {
+        username: val('username'),
+        password: $('#password').value,
+      })
+      await start()
+    } finally {
+      submit.disabled = toggle.disabled = false
+    }
   }
 }
 async function start() {
@@ -132,10 +159,10 @@ async function start() {
     history.replaceState(null, '', '/')
     login()
   })
-  let url = new URL(location.href)
-  lastItem = Number(url.searchParams.get('read')) || lib.items.find((i) => i.opened)?.id
-  if (url.searchParams.has('read') && lib.items.some((i) => i.id === lastItem))
-    await read(lastItem, url.searchParams.get('fmt'))
+  const url = new URL(location.href)
+  const requested = Number(url.searchParams.get('read'))
+  lastItem = lib.items.find((i) => i.id === requested)?.id || lib.items.find((i) => i.opened)?.id
+  if (requested && requested === lastItem) await read(lastItem, url.searchParams.get('fmt'))
   else await library()
 }
 function modelSelect(id = 'model') {
@@ -145,10 +172,9 @@ function modelSelect(id = 'model') {
 const modelId = (id) => (val(id) ? Number(val(id)) : null)
 function navigation() {
   let labels = {
+    library: '文献库',
     recent: '最近阅读',
-    library: '我的文献',
-    shared: '共享论文',
-    last: '阅读室',
+    last: '继续阅读',
     chat: '研究助手',
     blog: '开发日志',
     settings: '设置',
@@ -162,6 +188,19 @@ function navigation() {
   bind('collapse', () =>
     document.body.classList.toggle(matchMedia('(max-width: 850px)').matches ? 'drawer' : 'compact'),
   )
+  document.addEventListener('keydown', (e) => {
+    if (dialog.open || e.target.closest('input,select,textarea')) return
+    if (e.key === 'Escape') {
+      if ($('#translationPreview') && !$('#translationPreview').hidden)
+        $('#translationPreview').hidden = true
+      else if ($('.reader aside')) closePanel()
+      document.body.classList.remove('drawer')
+    }
+    if ((e.key === '/' || ((e.metaKey || e.ctrlKey) && e.key === 'k')) && $('#search')) {
+      e.preventDefault()
+      $('#search').focus()
+    }
+  })
   $('dialog form button').innerHTML = icon('close')
   dialog.onclose = () => {
     if (dialog.open) return
@@ -172,8 +211,7 @@ function navigation() {
     $('dialog section').replaceChildren()
   }
   bind('library', () => library())
-  bind('recent', () => library(false, true))
-  bind('shared', () => library(true))
+  bind('recent', () => library(true))
   bind('settings', settings)
   bind('last', () => (lastItem ? read(lastItem) : notify('请先从文献库打开一篇论文')))
   bind('chat', () => {
@@ -182,6 +220,7 @@ function navigation() {
   })
   bind('blog', blog)
   document.addEventListener('click', (e) => {
+    if (e.target.closest('#filters .shortcuts')) document.body.classList.remove('drawer')
     if (!e.target.closest('header')) document.body.classList.remove('drawer')
     all('.popup[open]').forEach((d) => {
       if (!d.contains(e.target)) d.open = false

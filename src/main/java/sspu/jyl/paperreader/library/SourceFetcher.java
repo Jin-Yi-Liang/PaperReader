@@ -22,7 +22,7 @@ record SourceFetcher(Remote net, Environment env) {
       List<String> authors,
       String doi,
       String journal,
-      Map<String, byte[]> assets) {}
+      byte[] directPdf) {}
 
   Download download(String input) throws IOException {
     var m = SourceIdentity.arxiv(input);
@@ -52,9 +52,10 @@ record SourceFetcher(Remote net, Environment env) {
           List.of(),
           "",
           "",
-          Map.of("PDF", b));
+          b);
     }
     String id = m.group(1), v = m.group(2), base = "https://arxiv.org/";
+    if (v != null) v = v.toLowerCase(Locale.ROOT);
     var abs = Jsoup.parse(net.text(base + "abs/" + id + (v == null ? "" : v)));
     if (v == null) {
       var versions =
@@ -65,25 +66,31 @@ record SourceFetcher(Remote net, Environment env) {
         v != null && abs.select(".submission-history").text().contains("[" + v + "]"),
         "未找到 arXiv 版本");
     String ref = id + v;
-    var data = new LinkedHashMap<String, byte[]>();
-    try {
-      byte[] html = net.fetch(base + "html/" + ref);
-      if (!Jsoup.parse(new String(html)).select("article p").isEmpty()) data.put("HTML", html);
-    } catch (IOException ignored) {
-    }
-    try {
-      byte[] b = net.fetch(base + "pdf/" + ref);
-      Importer.pdf(b);
-      data.put("PDF", b);
-    } catch (IOException ignored) {
-    }
-    require(!data.isEmpty(), "未取得该版本的 HTML 或 PDF");
     return new Download(
         new SourceIdentity("ARXIV", id, v, base + "abs/" + ref),
         valid(abs.select("meta[name=citation_title]").attr("content"), 2000),
         abs.select("meta[name=citation_author]").eachAttr("content"),
         abs.select("meta[name=citation_doi]").attr("content"),
         abs.select("td.jref").text(),
-        data);
+        null);
+  }
+
+  byte[] fetchFormat(SourceIdentity source, String fmt) throws IOException {
+    require("ARXIV".equals(source.platform()), "仅 arXiv 可补充格式");
+    String ref = source.nativeId() + source.version();
+    if ("PDF".equals(fmt)) {
+      byte[] pdf = net.fetch("https://arxiv.org/pdf/" + ref);
+      Importer.pdf(pdf);
+      return pdf;
+    }
+    require("HTML".equals(fmt), "无效格式");
+    byte[] html = net.fetch("https://arxiv.org/html/" + ref);
+    require(
+        !Jsoup.parse(new String(html, java.nio.charset.StandardCharsets.UTF_8))
+            .select("article p")
+            .text()
+            .isBlank(),
+        "没有可读的原生 HTML");
+    return html;
   }
 }

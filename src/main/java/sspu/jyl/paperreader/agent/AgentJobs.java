@@ -29,7 +29,9 @@ final class AgentJobs implements ApplicationRunner {
     db.atomic(
         () -> {
           db.exec("update translation set status='FAILED' where status='RUNNING'");
-          db.exec("update import_task set status='FAILED' where status='RUNNING'");
+          db.exec(
+              "update import_task set status=if(paper is null,'FAILED','PARTIAL') where"
+                  + " status='RUNNING'");
           db.exec(
               "update agent_run set status='FAILED',error_code='INTERRUPTED',finished=now(6) where"
                   + " status='RUNNING'");
