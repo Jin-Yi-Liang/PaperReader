@@ -10,7 +10,6 @@ const names = () =>
     }
     return [f.id, parts.join(' / ')]
   })
-let recent = false
 function categories(id) {
   let html = ''
   for (let type of ['folder', 'tag']) {
@@ -120,40 +119,92 @@ async function importDialog() {
   }
   let log = $('#imports')
   let rows = await api('imports')
-  if (rows.length)
+  if (!log?.isConnected) return
+  // History is keyed by import, while only a surviving personal item can be opened.
+  const available = new Map(
+    lib.items.filter((i) => i.paper && i.active !== false).map((i) => [i.paper, i.id]),
+  )
+  const history = rows.slice(0, 10).map((i) => ({ ...i, item: available.get(i.paper) }))
+  if (history.length)
     log.innerHTML =
       '<details><summary>近期导入</summary>' +
-      rows
-        .slice(0, 10)
+      history
         .map(
           (i) =>
-            `<div class="entry row between"><span>${esc(i.input)}</span><small>${{ DONE: '已导入', FAILED: '失败', RUNNING: i.paper ? '可阅读 · 后台下载中' : '进行中', PARTIAL: '可阅读 · 部分格式未取得' }[i.status] || esc(i.status)}</small></div>`,
+            `<div class="entry row between"><span>${esc(i.input)}</span><small>${{ DONE: '已导入', FAILED: '失败', RUNNING: i.paper ? '可阅读 · 后台下载中' : '进行中', PARTIAL: '可阅读 · 部分格式未取得' }[i.status] || esc(i.status)}</small>${i.item ? btn('openImport' + i.id, '打开', 'link') : ''}</div>`,
         )
         .join('') +
       '</details>'
+  for (const row of history) if (row.item) bind('openImport' + row.id, () => read(row.item))
 }
 let searchTimer,
   searchSequence = 0,
   discover = false
-async function library(onlyRecent = false) {
-  recent = onlyRecent
+// Zero is a virtual view. Positive IDs are user folders, null opens all saved items from settings.
+const RECENT = 0
+let currentFolder = RECENT
+async function library(folder = currentFolder) {
+  currentFolder = folder
   discover = false
   lib = await api('library')
   page(
-    `<div class="catalog"><div class="toolbar"><h1>${recent ? '最近阅读' : '文献库'} <small id="count"></small></h1>
-     ${btn('bring', '导入文献', 'primary', 'add')}</div>
-     <div class="command"><div class="search">${icon('search')}${field('search', '搜索论文、作者、编号或期刊', 'search')}<kbd>/</kbd></div>
-     ${recent ? '' : btn('discover', '发现文献', 'subtle', 'compass')}
-     <label class="sort">${icon('sort')}<select id="sortOrder" aria-label="排序">${options([
-       ['opened', '最近阅读'],
-       ['new', '最新添加'],
-       ['title', '标题顺序'],
-     ])}</select></label>
-     <div class="switch">${glyph('list', 'list', '列表视图') + glyph('grid', 'grid', '卡片视图')}</div></div>
-     <div id="batch" hidden></div><div id="items"></div></div>`,
-    recent ? 'recent' : 'library',
+    `<div class="catalog"><div class="toolbar catalog-toolbar"><div>
+     <div class="row"><h1 id="catalogTitle" hidden></h1><small id="count" aria-live="polite"></small></div></div>
+     <div class="row">
+     ${glyph('toggleLibrarySearch', 'search', '搜索文献')}
+     <details id="filterMenu" class="popup">
+       <summary class="secondary" style="display:flex;width:auto;padding:0 10px;gap:5px" aria-label="筛选">${icon('settings')}<span id="filterLabel">筛选</span></summary>
+       <div id="libraryFilters" aria-label="文献分类" style="min-width:215px"></div></details>
+     <details id="libraryMore" class="popup">
+       <summary class="secondary" title="更多选项" aria-label="更多选项">${icon('more')}</summary>
+       <div style="min-width:164px">
+       ${btn('discover', '发现文献', 'subtle', 'compass')}
+       <label class="sort" style="padding-inline:6px">${icon('sort')}<select id="sortOrder" aria-label="排序">${options(
+         [
+           ['opened', '最近阅读'],
+           ['new', '最新添加'],
+           ['title', '标题顺序'],
+         ],
+       )}</select></label>
+       <div class="row">
+       ${btn('list', '列表', 'subtle', 'list') + btn('grid', '卡片', 'subtle', 'grid')}
+       </div>
+       </div></details>
+       ${btn('bring', '导入文献', 'primary', 'add')}</div>
+     <div id="catalogSearchBar" role="search" aria-label="搜索文献" hidden><div class="search">${icon('search')}${field('search', '搜索论文、作者、编号或期刊', 'search')}<kbd>/</kbd></div></div></div>
+     <section>
+     <div id="batch" hidden></div><div id="items"></div></section></div>`,
+    'library',
   )
   bind('bring', importDialog)
+  const searchBar = $('#catalogSearchBar')
+  function setSearch(showSearch) {
+    searchBar.hidden = !showSearch
+    $('#toggleLibrarySearch').setAttribute('aria-expanded', String(showSearch))
+    if (showSearch) $('#search').focus()
+    else if ($('#search').value) {
+      $('#search').value = ''
+      renderItems()
+    }
+  }
+  $('#toggleLibrarySearch').setAttribute('aria-controls', 'catalogSearchBar')
+  $('#toggleLibrarySearch').setAttribute('aria-expanded', 'false')
+  bind('toggleLibrarySearch', () => setSearch(searchBar.hidden))
+  $('#search').onkeydown = (event) => {
+    if (event.key === 'Escape') {
+      setSearch(false)
+      $('#toggleLibrarySearch').focus()
+    }
+  }
+  for (const id of ['filterMenu', 'libraryMore']) {
+    const menu = $('#' + id)
+    if (!menu) continue
+    const panel = menu.querySelector(':scope > div')
+    panel.hidden = !menu.open
+    menu.addEventListener('toggle', () => {
+      panel.hidden = !menu.open
+    })
+  }
   $('#search').oninput = () => {
     clearTimeout(searchTimer)
     searchSequence++
@@ -162,11 +213,22 @@ async function library(onlyRecent = false) {
   bind('discover', () => {
     discover = !discover
     $('#discover').classList.toggle('active', discover)
-    $('#discover span').textContent = discover ? '返回已添加' : '发现文献'
+    $('#discover span').textContent = discover ? '返回我的文献' : '发现文献'
+    if (discover) $('#tag').value = 0
+    $('#filterMenu').hidden = discover
+    $('#libraryMore').open = false
+    renderFilters()
     renderItems()
   })
-  $('#sortOrder').onchange = renderItems
-  for (const mode of ['list', 'grid']) bind(mode, () => view(mode))
+  $('#sortOrder').onchange = () => {
+    $('#libraryMore').open = false
+    renderItems()
+  }
+  for (const mode of ['list', 'grid'])
+    bind(mode, () => {
+      view(mode)
+      $('#libraryMore').open = false
+    })
   function view(mode) {
     $('#items').classList.toggle('cards', mode === 'grid')
     for (const key of ['list', 'grid']) $('#' + key).classList.toggle('active', mode === key)
@@ -176,24 +238,78 @@ async function library(onlyRecent = false) {
   renderFilters()
   renderItems()
 }
+const folderSegmenter =
+  typeof Intl.Segmenter === 'function'
+    ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+    : null
+function folderMark(label) {
+  const text = label.trim()
+  const chars = folderSegmenter
+    ? Array.from(folderSegmenter.segment(text), (part) => part.segment)
+    : Array.from(text)
+  return chars.slice(0, 2).join('')
+}
+function renderFolderNav() {
+  if (!lib) return
+  const nav = $('#workspace')
+  const rows = [[RECENT, '最近阅读'], ...names()]
+  if (currentFolder !== null && !rows.some(([id]) => id === currentFolder)) currentFolder = RECENT
+  nav.innerHTML = rows
+    .map(
+      ([id, label]) =>
+        `<button class="nav-link ${!discover && main.dataset.page === 'library' && id === currentFolder ? 'active' : ''}" data-folder="${id}" title="${esc(label)}" aria-label="${esc(label)}"><span aria-hidden="true" class="folder-mark${id === RECENT ? '' : ' folder-initials'}">${id === RECENT ? icon('recent') : esc(folderMark(label))}</span><span class="folder-label">${esc(label)}</span></button>`,
+    )
+    .join('')
+  nav.querySelectorAll('[data-folder]').forEach((button) => {
+    const id = Number(button.dataset.folder)
+    button.setAttribute('aria-current', button.classList.contains('active') ? 'true' : 'false')
+    button.onclick = async () => {
+      currentFolder = id
+      document.body.classList.remove('drawer')
+      syncSidebarButton()
+      if (discover || main.dataset.page !== 'library') await library()
+      else {
+        renderFolderNav()
+        document.querySelector(`[data-folder="${id}"]`).focus()
+        renderItems()
+      }
+    }
+  })
+  const heading = $('#catalogTitle')
+  if (heading) {
+    heading.textContent = discover
+      ? '共享文献'
+      : rows.find(([id]) => id === currentFolder)?.[1] || '文献库'
+    heading.hidden = !heading.textContent
+  }
+}
 function renderFilters() {
-  let f = $('#folder')?.value,
-    t = $('#tag')?.value
-  $('#filters').innerHTML =
-    `<div class="row between"><small>分类</small>${glyph('organize', 'settings', '管理文件夹和标签')}</div>
-  <label>${icon('folder')}<select aria-label="文件夹" id="folder">${options([[0, '所有文件夹'], ...names()], f)}</select></label>
-  <label>${icon('tag')}<select aria-label="标签" id="tag">${options([[0, '所有标签'], ...lib.tags.map((t) => [t.id, t.name])], t)}</select></label>
-  <div class="shortcuts">${names()
-    .slice(0, 8)
-    .map(([id, label]) => btn('filter' + id, label, 'subtle', 'folder'))
-    .join('')}</div>`
-  for (const id of ['folder', 'tag']) $('#' + id).onchange = renderItems
-  for (const f of lib.folders)
-    bind('filter' + f.id, () => {
-      $('#folder').value = f.id
-      renderItems()
-    })
-  bind('organize', () => categories())
+  const pane = $('#libraryFilters')
+  if (!pane) return
+  renderFolderNav()
+  const t = $('#tag')?.value
+  pane.innerHTML = `<label class="sort">${icon('tag')}<select aria-label="标签" id="tag">${options([[0, '所有标签'], ...lib.tags.map((t) => [t.id, t.name])], t)}</select></label>
+    ${btn('resetFilters', '清除筛选', 'link')}${btn('organize', '管理分类', 'subtle', 'settings')}`
+  function refreshFilterBadge() {
+    const active = Boolean(Number($('#tag').value))
+    $('#resetFilters').hidden = !active
+    $('#filterLabel').textContent = active ? '筛选 · 1' : '筛选'
+  }
+  $('#tag').onchange = () => {
+    refreshFilterBadge()
+    renderItems()
+    $('#filterMenu').open = false
+  }
+  bind('resetFilters', () => {
+    $('#tag').value = 0
+    refreshFilterBadge()
+    renderItems()
+  })
+  refreshFilterBadge()
+  bind('organize', () => {
+    $('#filterMenu').open = false
+    categories()
+  })
 }
 function batch() {
   const picked = all('.pick:checked').map((e) => +e.value)
@@ -239,28 +355,34 @@ async function renderItems() {
   if (!target) return
   const seq = ++searchSequence,
     query = val('search'),
-    folder = +($('#folder')?.value || 0),
+    folder = discover ? null : currentFolder,
     tag = +($('#tag')?.value || 0)
   const result =
     query || discover ? await api('library?' + new URLSearchParams({ query, discover })) : lib
   if (seq !== searchSequence || !target.isConnected) return
-  let rows = result.items.filter(
-    (i) =>
-      (!recent || i.opened) &&
-      (!folder || lib.foldersOf.some((x) => x.item === i.id && x.folder === folder)) &&
-      (!tag || lib.tagsOf.some((x) => x.item === i.id && x.tag === tag)),
-  )
+  const recent = folder === RECENT
+  const rows = result.items.filter((i) => {
+    if (discover && !i.paper) return false
+    if (recent && !i.opened) return false
+    if (folder && !lib.foldersOf.some((x) => x.item === i.id && x.folder === folder)) return false
+    return !tag || lib.tagsOf.some((x) => x.item === i.id && x.tag === tag)
+  })
+  const sort = $('#sortOrder')
+  if (sort) {
+    sort.disabled = recent
+    if (recent) sort.value = 'opened'
+  }
+  // The API already orders by opened with full database precision.
   if (val('sortOrder') === 'title') rows.sort((a, b) => a.title.localeCompare(b.title))
-  if (val('sortOrder') === 'new') rows.sort((a, b) => (b.id || 0) - (a.id || 0))
-  $('#count').textContent = rows.length
+  else if (val('sortOrder') === 'new') rows.sort((a, b) => (b.id || 0) - (a.id || 0))
+  $('#count').textContent = rows.length + ' 篇'
   target.innerHTML =
     `<div class="paper-row headings"><span></span><span>论文标题</span><span class="authors">作者</span><span class="tags">标签</span><time>最近阅读</time></div>` +
     rows.map(entry).join('') +
     (rows.length
       ? ''
-      : `<div class="empty">${icon('library')}<h2>${folder || tag || query ? '没有匹配的文献' : recent ? '还没有阅读记录' : '添加第一篇论文'}</h2>
-    ${recent ? btn('browse', '打开文献库', 'link') : btn('newPaper', '导入链接或 PDF', 'link', 'add')}</div>`)
-  bind('browse', () => library())
+      : `<div class="empty">${icon('library')}<h2>${recent && !query && !tag ? '还没有阅读记录' : folder !== null || discover || tag || query ? '没有匹配的文献' : '添加第一篇论文'}</h2>
+    ${folder !== null || discover || tag || query ? '' : btn('newPaper', '导入链接或 PDF', 'link', 'add')}</div>`)
   bind('newPaper', importDialog)
   all('.pick').forEach((e) => (e.onchange = batch))
   batch()

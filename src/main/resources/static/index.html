@@ -2,6 +2,7 @@
 <html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
+    <meta name="color-scheme" content="light" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>PaperReader · 论文阅读室</title>
     <link rel="stylesheet" href="/app.css" />
@@ -18,14 +19,13 @@
   <body>
     <header>
       <div class="brand">
-        <img width="29" height="29" alt="" src="/brand.svg" /><span>PaperReader</span
-        ><button id="collapse" title="切换侧栏" aria-label="切换侧栏"></button>
+        <img width="29" height="29" alt="PaperReader" src="/brand.svg" /><span>PaperReader</span
+        ><button id="collapse" title="收起侧栏" aria-label="收起侧栏" aria-controls="sidebarNav" aria-expanded="true"></button>
       </div>
-      <nav hidden>
-        <div id="workspace"></div>
-        <div id="filters"></div>
-        <div id="aux"></div>
-        <div id="identity"></div>
+      <nav id="sidebarNav" hidden>
+        <div id="workspace" aria-label="文件夹"></div>
+        <div id="aux" role="group" aria-label="应用"></div>
+        <div id="identity" aria-label="账号"></div>
       </nav>
     </header>
     <div id="showcase" hidden>

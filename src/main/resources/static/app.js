@@ -28,6 +28,7 @@ const val = (id) => $('#' + id).value.trim(),
     if (e) e.onclick = fn
   }
 let sessionEpoch = 0
+let compactBeforeAssistant
 let user, lib, models, book, globalChat, lastItem, timer, saveTimer, poll, selection
 function notify(text) {
   let n = $('#notice')
@@ -74,6 +75,13 @@ function show(html, title = '', mode = '') {
   dialog.scrollTop = 0
 }
 function page(html, active) {
+  if (active !== 'chat') {
+    chatRequest++
+    if (compactBeforeAssistant !== undefined) {
+      document.body.classList.toggle('compact', compactBeforeAssistant)
+      compactBeforeAssistant = undefined
+    }
+  }
   if (active !== 'last') document.title = 'PaperReader · 论文阅读室'
   if (active !== 'last' && user) {
     loading++
@@ -87,14 +95,21 @@ function page(html, active) {
   document.body.classList.toggle('in-reader', active === 'last')
   document.body.classList.toggle('signed', !!user)
   document.body.classList.remove('drawer')
-  $('#filters').innerHTML = ''
   $('#showcase').hidden = !!user
   syncMotion()
   dialog.close()
   clearTimeout(poll)
   main.innerHTML = html
   main.dataset.page = active || ''
-  all('nav button').forEach((e) => e.classList.toggle('active', e.id === active))
+  bind('backHome', () => library())
+  if (active !== 'library') renderFolderNav()
+  for (const id of ['chat', 'blog', 'settings']) {
+    const entry = $('#sidebar-' + id)
+    entry?.classList.toggle('active', active === id)
+    if (active === id) entry?.setAttribute('aria-current', 'page')
+    else entry?.removeAttribute('aria-current')
+  }
+  syncSidebarButton()
   window.scrollTo(0, 0)
 }
 function login() {
@@ -105,7 +120,9 @@ function login() {
   CSS.highlights?.clear()
   user = lib = models = book = globalChat = lastItem = selection = null
   $('nav').hidden = true
+  $('#workspace').replaceChildren()
   $('#identity').replaceChildren()
+  compactBeforeAssistant = undefined
   document.body.classList.remove('compact')
   page(`<div class="login">
  <img src="/brand.svg" width="36" height="36" alt="PaperReader">
@@ -151,43 +168,69 @@ async function start() {
   models = await api('models')
   lib = await api('library')
   $('nav').hidden = false
+  const username = esc(user.profile.username)
+  const initial = esc([...user.profile.username][0].toUpperCase())
   $('#identity').innerHTML =
-    `<span class="avatar">${esc([...user.profile.username][0].toUpperCase())}</span><b>${esc(user.profile.username)}</b>${glyph('logout', 'logout', '退出登录')}`
-  bind('logout', async () => {
-    await savePosition()
-    await api('logout', {})
-    history.replaceState(null, '', '/')
-    login()
+    `<span id="identity-avatar" class="avatar" aria-hidden="true">${initial}</span><b title="${username}">${username}</b>${glyph('sidebar-logout', 'logout', '退出登录')}<button id="sidebar-account" class="avatar" title="展开账号" aria-label="展开账号：${username}" aria-controls="sidebarNav">${initial}</button>`
+  bind('sidebar-logout', signOut)
+  bind('sidebar-account', () => {
+    $('#collapse').focus()
+    $('#collapse').click()
   })
+  document.body.classList.remove('compact', 'drawer')
+  currentFolder = RECENT
   const url = new URL(location.href)
   const requested = Number(url.searchParams.get('read'))
   lastItem = lib.items.find((i) => i.id === requested)?.id || lib.items.find((i) => i.opened)?.id
   if (requested && requested === lastItem) await read(lastItem, url.searchParams.get('fmt'))
-  else await library()
+  else {
+    await library()
+    if (matchMedia('(max-width: 850px)').matches) document.body.classList.add('drawer')
+    syncSidebarButton()
+  }
 }
 function modelSelect(id = 'model') {
   let current = models.configs.find((m) => m.is_default)?.model || models.system
   return `<select aria-label="本轮模型" id="${id}">${options([['', current ? '默认 · ' + current + (models.vision.includes(current) ? ' · 视觉' : '') : '选择模型'], [0, models.system || '系统模型未配置'], ...models.configs.map((c) => [c.id, c.model + ' #' + c.id + (models.vision.includes(c.model) ? ' · 视觉' : '')])])}</select>`
 }
 const modelId = (id) => (val(id) ? Number(val(id)) : null)
+function syncSidebarButton() {
+  const mobile = matchMedia('(max-width: 850px)').matches
+  const expanded = mobile
+    ? document.body.classList.contains('drawer')
+    : !document.body.classList.contains('compact')
+  const label = expanded ? '收起侧栏' : '展开侧栏'
+  const button = $('#collapse')
+  button.setAttribute('aria-expanded', String(expanded))
+  button.setAttribute('aria-label', label)
+  button.title = label
+}
+async function signOut() {
+  await savePosition()
+  await api('logout', {})
+  history.replaceState(null, '', '/')
+  login()
+}
 function navigation() {
-  let labels = {
-    library: '文献库',
-    recent: '最近阅读',
-    last: '继续阅读',
-    chat: '研究助手',
-    blog: '开发日志',
-    settings: '设置',
+  $('#aux').insertAdjacentHTML('afterbegin', btn('sidebar-chat', '智能体', 'nav-link', 'chat'))
+  $('#sidebar-chat').title = '智能体'
+  bind('sidebar-chat', () => chat(globalChat || null, [], 'CHAT', null, true))
+  const sidebarLinks = [
+    ['blog', '开发日志', blog],
+    ['settings', '设置', settings],
+  ]
+  for (const [id, label, action] of sidebarLinks) {
+    const button = 'sidebar-' + id
+    $('#aux').insertAdjacentHTML('beforeend', btn(button, label, 'nav-link', id))
+    $('#' + button).title = label
+    bind(button, action)
   }
-  for (let [id, label] of Object.entries(labels)) {
-    let slot = $(['blog', 'settings'].includes(id) ? '#aux' : '#workspace')
-    slot.insertAdjacentHTML('beforeend', btn(id, label, 'nav-link', id))
-    $('#' + id).title = label
-  }
+  matchMedia('(max-width: 850px)').addEventListener('change', syncSidebarButton)
   $('#collapse').innerHTML = icon('menu')
-  bind('collapse', () =>
-    document.body.classList.toggle(matchMedia('(max-width: 850px)').matches ? 'drawer' : 'compact'),
-  )
+  bind('collapse', () => {
+    document.body.classList.toggle(matchMedia('(max-width: 850px)').matches ? 'drawer' : 'compact')
+    syncSidebarButton()
+  })
   document.addEventListener('keydown', (e) => {
     if (dialog.open || e.target.closest('input,select,textarea')) return
     if (e.key === 'Escape') {
@@ -195,10 +238,12 @@ function navigation() {
         $('#translationPreview').hidden = true
       else if ($('.reader aside')) closePanel()
       document.body.classList.remove('drawer')
+      syncSidebarButton()
     }
     if ((e.key === '/' || ((e.metaKey || e.ctrlKey) && e.key === 'k')) && $('#search')) {
       e.preventDefault()
-      $('#search').focus()
+      if ($('#catalogSearchBar')?.hidden) $('#toggleLibrarySearch')?.click()
+      else $('#search').focus()
     }
   })
   $('dialog form button').innerHTML = icon('close')
@@ -210,18 +255,11 @@ function navigation() {
     dialog.removeAttribute('style')
     $('dialog section').replaceChildren()
   }
-  bind('library', () => library())
-  bind('recent', () => library(true))
-  bind('settings', settings)
-  bind('last', () => (lastItem ? read(lastItem) : notify('请先从文献库打开一篇论文')))
-  bind('chat', () => {
-    document.body.classList.remove('drawer')
-    chat(globalChat || null)
-  })
-  bind('blog', blog)
   document.addEventListener('click', (e) => {
-    if (e.target.closest('#filters .shortcuts')) document.body.classList.remove('drawer')
-    if (!e.target.closest('header')) document.body.classList.remove('drawer')
+    if (!e.target.closest('header')) {
+      document.body.classList.remove('drawer')
+      syncSidebarButton()
+    }
     all('.popup[open]').forEach((d) => {
       if (!d.contains(e.target)) d.open = false
     })

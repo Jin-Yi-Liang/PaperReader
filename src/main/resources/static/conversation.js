@@ -137,10 +137,10 @@ function floatBy(a) {
   }
 }
 let chatRequest = 0
-async function chat(id, items = [], goal = 'CHAT', a = null) {
+async function chat(id, items = [], goal = 'CHAT', a = null, inPage = false) {
   clearTimeout(poll)
   let token = ++chatRequest
-  let wasOpen = dialog.open
+  let wasOpen = !inPage && dialog.open
   let list = await api('chats'),
     d = id ? await api('chats/' + id) : null
   if (token !== chatRequest || !user || (wasOpen && !dialog.open)) return
@@ -149,7 +149,7 @@ async function chat(id, items = [], goal = 'CHAT', a = null) {
   if (!bound) globalChat = id
   let running = d?.tasks.some((t) => t.status === 'RUNNING')
   let locator = a || (ref ? JSON.parse(ref.locator) : null)
-  let floating = bound && $('.page') && (!ref || ref.item === lastItem) && range(locator)
+  let floating = !inPage && bound && $('.page') && (!ref || ref.item === lastItem) && range(locator)
   let html = `<div class="row chatbar">${btn('newChat', '新对话', 'subtle', 'add')}<select aria-label="历史对话" id="past">${options([['', '历史对话'], ...list.map((x) => [x.id, (x.kind === 'GLOBAL' ? '全局' : '选区') + ' · ' + x.title])], id)}</select></div>`
   if (locator?.region)
     html +=
@@ -160,13 +160,31 @@ async function chat(id, items = [], goal = 'CHAT', a = null) {
     html += '<small>当前仅使用提取文字。需要识别图像时，请使用框选功能。</small>'
   if (bound)
     html += `<blockquote>${locator.region && locator.fmt === 'PDF' ? '第 ' + (locator.block + 1) + ' 页起 · ' + locator.region.pages + ' 页选区' : esc(locator.quote)}</blockquote>${ref ? (ref.item ? btn('origin', '回到原文', 'link', 'back') : '原文已失效') : ''}`
-  html += `<div class="messages">${d ? d.messages.map((m) => renderMessage(m, d)).join('') + taskDetails(d) : bound ? '' : '<div class="hint">' + icon('chat') + '<h2>研究助手</h2><p>全局对话只读取本轮授权的文献。</p></div>'}</div>`
+  html += `<div class="messages">${d ? d.messages.map((m) => renderMessage(m, d)).join('') + taskDetails(d) : bound ? '' : '<div class="hint">' + icon('chat') + (inPage ? '' : '<h2>研究助手</h2>') + '<p>全局对话只读取本轮授权的文献。</p></div>'}</div>`
   if (!running && (!ref || ref.item)) html += compose(bound, items, goal)
   if (!floating) {
     dialog.removeAttribute('style')
     $('#connector').style.display = 'none'
   }
-  show(html, bound ? '选区问答' : '研究助手', floating ? 'floating' : 'wide')
+  if (inPage) {
+    if (main.dataset.page !== 'chat') {
+      compactBeforeAssistant = document.body.classList.contains('compact')
+      document.body.classList.add('compact')
+    }
+    page(
+      '<section class="standard"><div class="toolbar"><div class="row">' +
+        glyph('backHome', 'back', '返回文献列表') +
+        '<h1>研究助手</h1></div></div>' +
+        html +
+        '</section>',
+      'chat',
+    )
+  } else {
+    show(html, bound ? '选区问答' : '研究助手', floating ? 'floating' : 'wide')
+  }
+  const isCurrent = () =>
+    token === chatRequest && (inPage ? main.dataset.page === 'chat' : dialog.open)
+  const continueChat = (next) => chat(next, [], 'CHAT', null, inPage)
   if (floating) floatBy(locator)
   if ($('#model') && $('#readerModel') && bound) $('#model').value = val('readerModel')
   if ($('#scope')) {
@@ -182,8 +200,8 @@ async function chat(id, items = [], goal = 'CHAT', a = null) {
       $('#publicQuery').hidden = val('goal') !== 'DISCOVER'
     }
   }
-  $('#past').onchange = (e) => chat(+e.target.value || null)
-  bind('newChat', () => chat(null))
+  $('#past').onchange = (e) => continueChat(+e.target.value || null)
+  bind('newChat', () => continueChat(null))
   bind('origin', async () => {
     await read(ref.item, locator.fmt)
     jump(locator)
@@ -201,7 +219,7 @@ async function chat(id, items = [], goal = 'CHAT', a = null) {
     for (let k of ['cancel', 'retry', 'revoke'])
       bind(k + t.id, async () => {
         await api('tasks/' + t.id + '/' + k, {})
-        await chat(id)
+        await continueChat(id)
       })
   bind('send', async (e) => {
     let b = e.currentTarget
@@ -218,20 +236,20 @@ async function chat(id, items = [], goal = 'CHAT', a = null) {
         library: !!$('#whole')?.checked,
         model: modelId('model'),
       })
-      if (token !== chatRequest || !dialog.open) return
+      if (!isCurrent()) return
       if (a && $('.page')) {
         book.chats.push({ id: next, locator: JSON.stringify(a), title: question })
         sidebar()
         paint()
       }
-      await chat(next)
+      await continueChat(next)
     } finally {
       b.disabled = false
     }
   })
-  dialog.scrollTop = dialog.scrollHeight
+  if (!inPage) dialog.scrollTop = dialog.scrollHeight
   if (running)
     poll = setTimeout(() => {
-      if (dialog.open && $('#past') && token === chatRequest) chat(id)
+      if (isCurrent() && $('#past')) continueChat(id)
     }, 700)
 }

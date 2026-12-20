@@ -591,6 +591,26 @@ nav {
   letter-spacing: 0;
   margin-left: 6px;
 }
+.catalog-toolbar {
+  position: relative;
+}
+#catalogSearchBar {
+  position: absolute;
+  /* Keep the active filter and more menus above the search input. */
+  z-index: 3;
+  inset-block-start: calc(100% + 8px);
+  inset-inline-end: 0;
+  width: min(340px, 100%);
+  border-radius: 9px;
+  box-shadow: var(--shadow);
+}
+#catalogSearchBar .search {
+  width: 100%;
+  background: #fff;
+}
+#catalogSearchBar input {
+  min-width: 0;
+}
 .command {
   margin: 26px 0 21px;
   gap: 12px;
@@ -1783,4 +1803,79 @@ blockquote {
   * {
     transition: none !important;
   }
+}
+
+#workspace .nav-link span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#workspace .folder-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 26px;
+  height: 24px;
+}
+#workspace .folder-initials {
+  background: #ece9f8;
+  color: #51468c;
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 750;
+}
+#sidebar-account {
+  display: none;
+  border: 0;
+  padding: 0;
+  min-width: 31px;
+}
+@media (min-width: 851px) {
+  .signed.compact #workspace {
+    display: block;
+    min-height: 0;
+    overflow: auto;
+    scrollbar-width: thin;
+  }
+  .signed.compact #aux, .signed.compact #identity { flex-shrink: 0; }
+  .signed.compact #identity-avatar, .signed.compact #sidebar-logout { display: none; }
+  .signed.compact #sidebar-account { display: grid; }
+}
+@media (max-width: 850px) {
+  .signed:not(.drawer) header { flex-direction: row; align-items: center; gap: 8px; }
+  .signed:not(.drawer) .brand img, .signed:not(.drawer) .brand span,
+  .signed:not(.drawer) #workspace .folder-label, .signed:not(.drawer) #identity-avatar,
+  .signed:not(.drawer) #identity b, .signed:not(.drawer) #sidebar-logout,
+  .signed:not(.drawer) #aux .nav-link span { display: none; }
+  .signed:not(.drawer) #sidebarNav:not([hidden]) {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    min-width: 0;
+    position: static;
+    justify-content: flex-end;
+    width: auto;
+    height: auto;
+    padding: 0;
+    box-shadow: none;
+    gap: 4px;
+    overflow: visible;
+  }
+  .signed:not(.drawer) #workspace {
+    display: flex;
+    margin-right: auto;
+    min-width: 0;
+    max-height: 48px;
+    overflow: auto hidden;
+    scrollbar-width: thin;
+  }
+  .signed:not(.drawer) #workspace .nav-link {
+    flex: 0 0 34px;
+    min-height: 38px;
+    margin: 0;
+    padding: 0;
+    justify-content: center;
+  }
+  .signed:not(.drawer) #aux, .signed:not(.drawer) #identity { flex: none; }
+  .signed:not(.drawer) #aux { display: flex; align-items: center; padding: 0; margin: 0; }
+  .signed:not(.drawer) #aux .nav-link { width: 40px; height: 40px; padding: 0; margin: 0; justify-content: center; }
+  .signed:not(.drawer) #identity { padding: 0; border: 0; margin: 0; }
+  .signed:not(.drawer) #sidebar-account { display: grid; }
 }

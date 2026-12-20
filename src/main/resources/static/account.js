@@ -22,7 +22,7 @@ async function settings() {
  <div class="row">${btn('myFiles', '管理文献', 'secondary') + btn('myChats', '查看会话与授权', 'secondary') + (user.admin ? btn('audit', '审计与清理记录', 'secondary') + btn('roles', '角色管理', 'secondary') : '')}</div></div></div>`,
     'settings',
   )
-  bind('myFiles', () => library())
+  bind('myFiles', () => library(null))
   bind('myChats', () => chat(globalChat || null))
   $('#language').value = p.language
   $('#font').value = p.font
