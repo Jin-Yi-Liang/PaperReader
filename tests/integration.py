@@ -230,6 +230,7 @@ result = wait(chat, "DONE")
 assert result["files"]
 call(b, f"files/{run}/context.json", deny=True)
 call(b, f"chats/{chat}/messages/{message}/revoke", {}, deny=True)
+call(b, f"chats/{chat}/messages/{message}/stream", deny=True)
 sql(f"delete from user_role where uid in ({uid},{other}) and role_name='ADMIN'")
 call(a, f"files/{run}/context.json", deny=True)
 assert not {"runs", "tasks", "files"}.intersection(call(a, f"chats/{chat}"))

@@ -83,12 +83,15 @@ function createFolder() {
     const submit = $('#saveFolder')
     submit.disabled = true
     try {
+      const parent = +val('folderParent') || null
       await api('category', {
         type: 'folder',
         name: val('folderName'),
-        parent: +val('folderParent') || null,
+        parent,
       })
       lib = await api('library')
+      const parents = new Map(lib.folders.map((f) => [f.id, f.parent]))
+      for (let id = parent; id; id = parents.get(id)) collapsedFolders.delete(id)
       if (submit.isConnected) dialog.close()
       renderFolderNav()
     } finally {
@@ -201,14 +204,12 @@ async function library(folder = currentFolder) {
        ${btn('list', '列表', 'subtle', 'list') + btn('grid', '卡片', 'subtle', 'grid')}
        </div>
        </div></details>
-       ${btn('newFolder', '新建文件夹', 'secondary', 'folder')}
        ${btn('bring', '导入文献', 'primary', 'add')}</div>
      <div id="catalogSearchBar" role="search" aria-label="搜索文献" hidden><div class="search">${icon('search')}${field('search', '搜索论文、作者、编号或期刊', 'search')}<kbd>/</kbd></div></div></div>
      <section>
      <div id="batch" hidden></div><div id="items"></div></section></div>`,
     'library',
   )
-  bind('newFolder', createFolder)
   bind('manageFolders', () => {
     $('#libraryMore').open = false
     categories(null, 'folder')
@@ -286,17 +287,61 @@ function folderMark(label) {
     : Array.from(text)
   return chars.slice(0, 2).join('')
 }
+const collapsedFolders = new Set()
+function folderTree(rows) {
+  const children = new Map()
+  for (const f of lib.folders) {
+    const parent = f.parent || RECENT
+    if (!children.has(parent)) children.set(parent, [])
+    children.get(parent).push(f)
+  }
+  const paths = new Map(rows)
+  function link(id, label) {
+    const active = !discover && main.dataset.page === 'library' && id === currentFolder
+    const mark = id === RECENT ? icon('recent') : esc(folderMark(label))
+    return `<button class="nav-link ${active ? 'active' : ''}" data-folder="${id}" title="${esc(paths.get(id))}" aria-label="${esc(paths.get(id))}">
+      <span aria-hidden="true" class="folder-mark ${id === RECENT ? '' : 'folder-initials'}">${mark}</span><span class="folder-label">${esc(label)}</span></button>`
+  }
+  function branch(parent) {
+    return (children.get(parent) || [])
+      .map(({ id, name }) => {
+        const open = !collapsedFolders.has(id)
+        const toggle = children.has(id)
+          ? `<button class="tree-toggle" aria-expanded="${open}" aria-controls="children${id}" aria-label="${open ? '收起' : '展开'} ${esc(name)}">${icon('next')}</button>`
+          : ''
+        return `<div class="tree-node"><div class="tree-row">${toggle}${link(id, name)}</div>
+        ${toggle ? `<div class="tree-children" id="children${id}" ${open ? '' : 'hidden'}>${branch(id)}</div>` : ''}</div>`
+      })
+      .join('')
+  }
+  return (
+    link(RECENT, '最近阅读') +
+    `<div class="folder-head"><span>文件夹</span>${glyph('newFolder', 'add', '新建文件夹')}</div>` +
+    branch(RECENT)
+  )
+}
 function renderFolderNav() {
   if (!lib) return
   const nav = $('#workspace')
   const rows = [[RECENT, '最近阅读'], ...names()]
   if (currentFolder !== null && !rows.some(([id]) => id === currentFolder)) currentFolder = RECENT
-  nav.innerHTML = rows
-    .map(
-      ([id, label]) =>
-        `<button class="nav-link ${!discover && main.dataset.page === 'library' && id === currentFolder ? 'active' : ''}" data-folder="${id}" title="${esc(label)}" aria-label="${esc(label)}"><span aria-hidden="true" class="folder-mark${id === RECENT ? '' : ' folder-initials'}">${id === RECENT ? icon('recent') : esc(folderMark(label))}</span><span class="folder-label">${esc(label)}</span></button>`,
-    )
-    .join('')
+  nav.innerHTML = folderTree(rows)
+  bind('newFolder', createFolder)
+  nav.querySelectorAll('.tree-toggle').forEach((toggle) => {
+    toggle.onclick = () => {
+      const row = toggle.closest('.tree-row')
+      const id = +row.querySelector('[data-folder]').dataset.folder
+      const branch = toggle.closest('.tree-node').querySelector('.tree-children')
+      branch.hidden = !branch.hidden
+      if (branch.hidden) collapsedFolders.add(id)
+      else collapsedFolders.delete(id)
+      toggle.setAttribute('aria-expanded', String(!branch.hidden))
+      toggle.setAttribute(
+        'aria-label',
+        (branch.hidden ? '展开 ' : '收起 ') + row.querySelector('.folder-label').textContent,
+      )
+    }
+  })
   nav.querySelectorAll('[data-folder]').forEach((button) => {
     const id = Number(button.dataset.folder)
     button.setAttribute('aria-current', button.classList.contains('active') ? 'true' : 'false')

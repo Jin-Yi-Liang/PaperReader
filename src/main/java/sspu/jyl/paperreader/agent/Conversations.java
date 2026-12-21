@@ -22,7 +22,14 @@ public record Conversations(
     AgentJobs jobs) {
   @GetMapping("/chats")
   public Object list(@RequestAttribute long uid) {
-    return db.rows("select * from conversation where uid=? order by id desc", uid);
+    return db.rows(
+        """
+        select c.id,c.kind,c.title,
+          exists(select 1 from agent_task t where t.conversation=c.id and t.status='RUNNING') running
+        from conversation c where c.uid=?
+        order by (select max(m.id) from message m where m.conversation=c.id and m.visible) desc,c.id desc
+        """,
+        uid);
   }
 
   @GetMapping("/chats/{id}")

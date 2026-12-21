@@ -34,6 +34,31 @@ class Handler(BaseHTTPRequestHandler):
             ):
                 self.send_error(400)
                 return
+        if data.get("stream") and isinstance(data["messages"][1]["content"], str):
+            question = json.loads(data["messages"][1]["content"]).get("question")
+            if question in ("stream demo", "stop demo"):
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.end_headers()
+
+                def chunk(**delta):
+                    event = {"choices": [{"delta": delta}]}
+                    self.wfile.write(("data: " + json.dumps(event) + "\n\n").encode())
+                    self.wfile.flush()
+
+                try:
+                    chunk(
+                        reasoning_content="private trace",
+                        reasoning_summary="Checking evidence",
+                    )
+                    time.sleep(1.3)
+                    chunk(content="Approach: Compare both sources.\n\n**First part**")
+                    time.sleep(1.5)
+                    chunk(content=" and second part")
+                    self.wfile.write(b"data: [DONE]\n\n")
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+                return
         text = "mock " + model
         try:
             payload = json.loads(data["messages"][1]["content"])

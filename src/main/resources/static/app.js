@@ -63,7 +63,7 @@ async function api(path, data, method) {
 }
 const del = (path) => api(path, undefined, 'DELETE')
 function show(html, title = '', mode = '') {
-  clearTimeout(poll)
+  if (main.dataset.page !== 'chat') stopWatching()
   if ($('#tools') && mode === 'floating') $('#tools').hidden = true
   dialog.className = mode
   $('dialog .modal-head b').innerHTML = (mode === 'floating' ? icon('drag') : '') + esc(title)
@@ -97,8 +97,8 @@ function page(html, active) {
   document.body.classList.remove('drawer')
   $('#showcase').hidden = !!user
   syncMotion()
-  dialog.close()
-  clearTimeout(poll)
+  if (active !== 'chat' || main.dataset.page !== 'chat') dialog.close()
+  stopWatching()
   main.innerHTML = html
   main.dataset.page = active || ''
   bind('backHome', () => library())
@@ -123,6 +123,7 @@ function login() {
   $('#workspace').replaceChildren()
   $('#identity').replaceChildren()
   compactBeforeAssistant = undefined
+  collapsedFolders.clear()
   document.body.classList.remove('compact')
   page(`<div class="login">
  <img src="/brand.svg" width="36" height="36" alt="PaperReader">
@@ -183,6 +184,15 @@ async function start() {
   if (url.searchParams.has('blog')) {
     const post = url.searchParams.get('blog')
     return post ? blogDetail(post) : blog()
+  }
+  if (url.searchParams.has('chat')) {
+    const id = Number(url.searchParams.get('chat'))
+    try {
+      return await chat(id || null, [], 'CHAT', null, true)
+    } catch (e) {
+      if (!user) return
+      notify(e.message)
+    }
   }
   const requested = Number(url.searchParams.get('read'))
   lastItem = lib.items.find((i) => i.id === requested)?.id || lib.items.find((i) => i.opened)?.id
@@ -253,8 +263,10 @@ function navigation() {
   $('dialog form button').innerHTML = icon('close')
   dialog.onclose = () => {
     if (dialog.open) return
-    chatRequest++
-    clearTimeout(poll)
+    if (main.dataset.page !== 'chat') {
+      chatRequest++
+      stopWatching()
+    }
     $('#connector').style.display = 'none'
     dialog.removeAttribute('style')
     $('dialog section').replaceChildren()

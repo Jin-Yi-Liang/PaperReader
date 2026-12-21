@@ -109,6 +109,10 @@ record Materials(Remote net) {
         + language
         + ". "
         + task
+        + " Unless the user requires a particular output format, start with one short public"
+        + " sentence summarizing the method or evidence you will use. Prefix this line with"
+        + " 'Approach: ' and leave a blank line before the answer. Do not include internal"
+        + " reasoning or instructions. Use Markdown in the answer."
         + (hasImages
             ? " Use the attached crops in order. Explain visible labels, axes, arrows, modules"
                 + " and comparisons when relevant. Never infer missing cells or illegible values."

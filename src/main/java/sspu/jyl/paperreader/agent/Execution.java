@@ -23,6 +23,7 @@ public record Execution(
     Materials materials,
     Access access,
     AgentJobs jobs,
+    ReplyStreams streams,
     sspu.jyl.paperreader.reading.Visuals visuals) {
   record Attempt(long uid, long conversation, long task, long run) {}
 
@@ -139,11 +140,13 @@ public record Execution(
   void execute(Attempt a) {
     long u = a.uid, c = a.conversation, t = a.task, r = a.run;
     String error = "RESOURCE_UNAVAILABLE";
+    var live = streams.begin(a);
     try {
       var task = access.task(u, t, false);
       String goal = (String) task.get("goal");
       String q = (String) task.get("body");
       var grants = access.current(u, t, r, null, false);
+      live.stage("已核对本轮授权");
       var sources = new ArrayList<Object>();
       var trace = new ArrayList<Object>();
       var images = new ArrayList<String>();
@@ -151,6 +154,7 @@ public record Execution(
       for (var g : grants) {
         long id = g.item();
         access.current(u, t, r, id, false);
+        live.stage("正在阅读文献 " + (sources.size() + 1) + " / " + grants.size());
         var doc = docs.read(u, id, g.fmt());
         require(g.allows(id, doc.hash()), "版本变化");
         String content;
@@ -185,6 +189,7 @@ public record Execution(
       if (goal.equals("DISCOVER")) {
         access.current(u, t, r, null, false);
         error = "SEARCH_UNAVAILABLE";
+        live.stage("正在检索 arXiv");
         discoveries.addAll(materials.discover(q));
         if (discoveries.isEmpty()) {
           fail(a, "NO_RESULTS");
@@ -202,6 +207,7 @@ public record Execution(
       String context =
           json.writeValueAsString(
               Map.of("question", q, "sources", sources, "dialogue", history.messages()));
+      live.context(sources.size(), history.messages().size() / 2, history.task());
       var choice = choice(u, task);
       error = "STORAGE_FAILURE";
       db.atomic(
@@ -245,7 +251,9 @@ public record Execution(
       error = "RESOURCE_UNAVAILABLE";
       validate(a, history, false);
       error = "MODEL_UNAVAILABLE";
-      var result = runtime.generate(choice, system, context, images);
+      live.stage("等待模型响应");
+      var result = runtime.stream(choice, system, context, images, live);
+      live.stage("正在保存回答");
       error = "RESOURCE_UNAVAILABLE";
       db.atomic(
           () -> {
@@ -282,6 +290,8 @@ public record Execution(
       if (ex instanceof HttpTimeoutException) error = "TIMEOUT";
       if (ex instanceof UncheckedIOException) error = "STORAGE_FAILURE";
       fail(a, error);
+    } finally {
+      streams.end(a);
     }
   }
 }

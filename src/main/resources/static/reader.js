@@ -160,6 +160,12 @@ function fullPlan() {
         ? (running ? '全文翻译 ' : '已翻译 ') + done + ' / ' + total
         : ''
   $('#full span').textContent = started && todo.length && !running ? '继续全文翻译' : '全文翻译'
+  const label =
+    !todo.length && total ? '查看译文' : running ? '翻译中' : $('#full span').textContent
+  const entry = $('#fullEntry')
+  entry.querySelector('span').textContent = label
+  entry.title = label
+  entry.setAttribute('aria-label', label)
   return todo
 }
 function translations(previewId = null) {
@@ -492,11 +498,16 @@ async function read(id, fmt) {
   page(
     `<div class="readerbar"><div class="paper-name">${glyph('backLib', 'back', '返回文献库')}<b title="${esc(data.paper.title)}">${esc(data.paper.title)}</b></div>
     <div class="switch">${data.formats.map((f) => btn(f, f, f === view.fmt ? 'active' : '')).join('')}</div>
-    <div class="reading-actions">${btn('academic', '发表与评审', 'subtle', 'info') + btn('analyze', '分析本文', 'ai', 'chat') + glyph('panelToggle', 'panel', '展开或收起侧栏')}</div></div>
+    <div class="reading-actions">${btn('academic', '发表与评审', 'subtle', 'info') + btn('fullEntry', '全文翻译', 'secondary', 'translate') + btn('analyze', '分析本文', 'ai', 'chat') + glyph('panelToggle', 'panel', '展开或收起侧栏')}</div></div>
     <div class="reader"><div class="reading ${pdf ? 'pdf-reader' : 'html-reader'}">
     ${pdf ? pdfBar(view.blocks.length) : '<div class="reading-tools">' + outline + glyph('smaller', 'minus', '缩小文字') + glyph('larger', 'add', '放大文字') + '</div>'}
     <article class="page"></article></div>
-    <aside hidden><div class="tabs">${panes.map(([key, label]) => btn(key + 'Tab', label)).join('') + glyph('closePane', 'close', '收起侧栏')}</div>
+    <aside hidden><div class="tabs">${
+      panes
+        .filter(([key]) => key !== 'translations')
+        .map(([key, label]) => btn(key + 'Tab', label))
+        .join('') + glyph('closePane', 'close', '收起侧栏')
+    }</div>
     <div data-pane="history" id="history"></div>
     <div data-pane="translations"><div class="stack">${modelSelect('readerModel') + btn('full', '全文翻译', 'secondary', 'translate')}<small id="progress"></small>
     <label id="displayOptions" hidden>译文显示<select id="mode" aria-label="译文显示">${options(
@@ -588,6 +599,10 @@ async function read(id, fmt) {
   bind('translate', () => translate(selection, 'SELECTION'))
   bind('analyze', () => chat(null, [id], 'ANALYZE'))
   $('#mode').onchange = () => translations()
+  bind('fullEntry', () => {
+    openPanel('translations')
+    if (!$('#full').disabled && fullPlan().length) $('#full').click()
+  })
   bind('full', async () => {
     let button = $('#full'),
       model = modelId('readerModel') ?? models.configs.find((m) => m.is_default)?.id ?? 0

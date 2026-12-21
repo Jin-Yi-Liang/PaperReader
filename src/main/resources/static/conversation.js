@@ -45,12 +45,11 @@ function taskDetails(d) {
 }
 function replyActions(m) {
   const state = m.reply_status
-  if (!state) return ''
+  if (!state || state === 'RUNNING') return ''
   const actions = []
   if (state !== 'DONE') actions.push(`<small>${statusLabels[state]}</small>`)
   if (m.revoked) actions.push('<small>授权已失效</small>')
   else {
-    if (state === 'RUNNING') actions.push(btn('cancel' + m.id, '取消', 'subtle'))
     if (['FAILED', 'CANCELLED'].includes(state))
       actions.push(btn('retry' + m.id, '重试', 'secondary'))
     if (m.hasMaterials) actions.push(btn('revoke' + m.id, '撤销授权', 'subtle'))
@@ -91,9 +90,23 @@ function answerHtml(body) {
   return answerRenderer.render(body ?? '')
 }
 
+function splitApproach(body) {
+  const match = /^(?:Approach|思路|分析思路)[：:][ \t]*([^\n]+)(?:\n+|$)/i.exec(body)
+  return match ? [match[1], body.slice(match[0].length)] : ['', body]
+}
+
+function completedAnswer(body) {
+  const [approach, answer] = splitApproach(body)
+  const panel =
+    approach && answer
+      ? `<details class="approach"><summary>分析思路</summary><div>${answerHtml(approach)}</div></details>`
+      : ''
+  return panel + answerHtml(panel ? answer : body)
+}
+
 function renderMessage(m, d) {
   let ai = m.role_name === 'assistant'
-  return `<div class="${ai ? 'answer' : 'question'}"><small>${ai ? 'AI 回答' : '我的提问'}</small><div class="prose">${ai ? answerHtml(m.body) : mathProse(m.body)}</div>
+  return `<div class="${ai ? 'answer' : 'question'}"><small>${ai ? 'AI 回答' : '我的提问'}</small><div class="prose">${ai ? completedAnswer(m.body) : mathProse(m.body)}</div>
  ${d.refs
    .filter((r) => r.message === m.id)
    .map((r) =>
@@ -212,9 +225,80 @@ function floatBy(a) {
     handle.onlostpointercapture = () => (handle.onpointermove = null)
   }
 }
+let activeStream
+function stopWatching() {
+  clearTimeout(poll)
+  activeStream?.close()
+  activeStream = null
+}
+
+function progressHtml() {
+  return `<div class="live-reply">
+    <details open class="thinking"><summary>${icon('chat')}<span role="status" id="liveStage">正在准备回答</span><time id="elapsed"></time></summary>
+    <div id="liveSteps">正在核对本轮材料和对话范围</div><div id="publicSummary"></div></details>
+    <div id="liveText" class="prose"></div></div>`
+}
+
+function watchReply(id, message, current, reload, scroll) {
+  const source = new EventSource(`/api/chats/${id}/messages/${message}/stream`)
+  activeStream = source
+  let text = ''
+  const listening = () => current() && activeStream === source
+  source.addEventListener('progress', (event) => {
+    if (!listening()) return
+    const update = JSON.parse(event.data)
+    const follow = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 100
+    $('#liveStage').textContent = update.stage
+    $('#elapsed').textContent = update.elapsed + ' 秒'
+    const steps = []
+    if (update.sources) steps.push('已读取 ' + update.sources + ' 份材料')
+    if (update.turns) steps.push('已参考 ' + update.turns + ' 轮对话')
+    if (update.thinking) steps.push('思考进度 · ' + update.thinking + ' 个字符')
+    $('#liveSteps').textContent = steps.join(' · ') || '正在处理本轮问题'
+    text += update.delta
+    const [approach, answer] = splitApproach(text)
+    $('#publicSummary').textContent = approach || update.summary
+    if (update.delta) $('#liveText').innerHTML = answerHtml(answer)
+    if (follow) scroll.scrollTop = scroll.scrollHeight
+  })
+  function settle(delay) {
+    if (!listening()) return
+    stopWatching()
+    poll = setTimeout(() => {
+      if (current()) reload(id)
+    }, delay)
+  }
+  source.addEventListener('settled', () => settle(0))
+  source.onerror = () => settle(1000)
+}
+
+function assistantLayout(list, id, history, composer) {
+  const active = list.find((c) => c.id === id)
+  const threads = list
+    .map(
+      (c) => `<button data-chat="${c.id}" aria-current="${c.id === id}" title="${esc(c.title)}">
+    ${icon(c.kind === 'SELECTION' ? 'mark' : 'comment')}<span>${esc(c.title)}</span>${c.running ? '<i aria-label="生成中"></i>' : ''}</button>`,
+    )
+    .join('')
+  return `<section class="assistant-layout">
+    <div class="thread-panel" id="threads">
+      <div class="row between">${glyph('backHome', 'back', '返回文献列表')}<b>研究助手</b>${glyph('hideThreads', 'close', '关闭会话列表')}</div>
+      ${btn('newChat', '新对话', 'secondary', 'edit')}
+      <div class="thread-search">${icon('search')}${field('threadQuery', '搜索会话', 'search')}</div>
+      <small>最近对话</small>
+      <div id="threadList">${threads}<small id="noThreads" ${threads ? 'hidden' : ''}>暂无对话</small></div>
+    </div>
+    <div class="chat-body">
+      <div class="chat-heading">${glyph('toggleThreads', 'menu', '切换会话列表')}<b>${esc(active?.title || '新对话')}</b>${glyph('quickChat', 'edit', '新对话')}</div>
+      <div class="thread-scroll"><div class="dialogue">${history}</div></div>
+      <div class="composer-dock">${composer}</div>
+    </div>
+  </section>`
+}
+
 let chatRequest = 0
 async function chat(id, items = [], goal = 'CHAT', a = null, inPage = false) {
-  clearTimeout(poll)
+  stopWatching()
   let token = ++chatRequest
   let wasOpen = !inPage && dialog.open
   let list = await api('chats'),
@@ -223,10 +307,12 @@ async function chat(id, items = [], goal = 'CHAT', a = null, inPage = false) {
   let ref = d?.refs.find((r) => !r.message),
     bound = !!a || !!ref
   if (!bound) globalChat = id
-  let running = d?.messages.some((m) => ['NEW', 'RUNNING'].includes(m.reply_status))
+  let running = d?.messages.find((m) => ['NEW', 'RUNNING'].includes(m.reply_status))
   let locator = a || (ref ? JSON.parse(ref.locator) : null)
   let floating = !inPage && bound && $('.page') && (!ref || ref.item === lastItem) && range(locator)
-  let html = `<div class="row chatbar">${btn('newChat', '新对话', 'subtle', 'add')}<select aria-label="历史对话" id="past">${options([['', '历史对话'], ...list.map((x) => [x.id, (x.kind === 'GLOBAL' ? '全局' : '选区') + ' · ' + x.title])], id)}</select></div>`
+  let html = inPage
+    ? ''
+    : `<div class="row chatbar">${btn('newChat', '新对话', 'subtle', 'add')}<select aria-label="历史对话" id="past">${options([['', '历史对话'], ...list.map((x) => [x.id, (x.kind === 'GLOBAL' ? '全局' : '选区') + ' · ' + x.title])], id)}</select></div>`
   if (locator?.region)
     html +=
       '<small>图像区域 · 仅支持启用视觉输入的模型。' +
@@ -236,8 +322,13 @@ async function chat(id, items = [], goal = 'CHAT', a = null, inPage = false) {
     html += '<small>当前仅使用提取文字。需要识别图像时，请使用框选功能。</small>'
   if (bound)
     html += `<blockquote>${locator.region && locator.fmt === 'PDF' ? '第 ' + (locator.block + 1) + ' 页起 · ' + locator.region.pages + ' 页选区' : quoteHtml(locator)}</blockquote>${ref ? (ref.item ? btn('origin', '回到原文', 'link', 'back') : '原文已失效') : ''}`
-  html += `<div class="messages">${d ? d.messages.map((m) => renderMessage(m, d)).join('') + taskDetails(d) : bound ? '' : '<div class="hint">' + icon('chat') + (inPage ? '' : '<h2>研究助手</h2>') + '<p>全局对话只读取本轮授权的文献。</p></div>'}</div>`
-  if (!running && (!ref || ref.item)) html += compose(bound, items, goal)
+  const empty = `<div class="hint">${icon('chat')}<h2>${inPage ? '想探讨什么问题？' : '研究助手'}</h2><p>只读取本轮授权的文献</p></div>`
+  html += `<div class="messages">${d ? d.messages.map((m) => renderMessage(m, d)).join('') + (running ? progressHtml() : '') + taskDetails(d) : bound ? '' : empty}</div>`
+  const composer = running
+    ? btn('stopReply', '停止生成', 'secondary', 'stop')
+    : !ref || ref.item
+      ? compose(bound, items, goal)
+      : ''
   if (!floating) {
     dialog.removeAttribute('style')
     $('#connector').style.display = 'none'
@@ -247,16 +338,11 @@ async function chat(id, items = [], goal = 'CHAT', a = null, inPage = false) {
       compactBeforeAssistant = document.body.classList.contains('compact')
       document.body.classList.add('compact')
     }
-    page(
-      '<section class="standard"><div class="toolbar"><div class="row">' +
-        glyph('backHome', 'back', '返回文献列表') +
-        '<h1>研究助手</h1></div></div>' +
-        html +
-        '</section>',
-      'chat',
-    )
+    page(assistantLayout(list, id, html, composer), 'chat')
+    history.replaceState(null, '', '/?chat=' + (id || ''))
+    document.title = (d?.chat.title || '研究助手') + ' · PaperReader'
   } else {
-    show(html, bound ? '选区问答' : '研究助手', floating ? 'floating' : 'wide')
+    show(html + composer, bound ? '选区问答' : '研究助手', floating ? 'floating' : 'wide')
   }
   const isCurrent = () =>
     token === chatRequest && (inPage ? main.dataset.page === 'chat' : dialog.open)
@@ -296,6 +382,7 @@ async function chat(id, items = [], goal = 'CHAT', a = null, inPage = false) {
       if (!discovery && (!field.value || field.value === previous)) {
         previous = suggestedQuestion(val('goal'), locator, count, !!id)
         field.value = previous
+        field.defaultValue = previous
       }
       $('#send').disabled = ['ANALYZE', 'RECOMMEND'].includes(val('goal')) && !count
     }
@@ -303,7 +390,36 @@ async function chat(id, items = [], goal = 'CHAT', a = null, inPage = false) {
     $('#goal').onchange = updateComposer
     updateComposer()
   }
-  $('#past').onchange = (e) => continueChat(+e.target.value || null)
+  if (inPage) {
+    const layout = $('.assistant-layout')
+    bind('toggleThreads', () => layout.classList.toggle('switch-threads'))
+    bind('hideThreads', () => layout.classList.remove('switch-threads'))
+    bind('quickChat', () => continueChat(null))
+    const threads = all('[data-chat]')
+    threads.forEach((button) => (button.onclick = () => continueChat(+button.dataset.chat)))
+    $('#threadQuery').oninput = () => {
+      const query = val('threadQuery').toLowerCase()
+      threads.forEach((b) => (b.hidden = !b.title.toLowerCase().includes(query)))
+      $('#noThreads').hidden = threads.some((b) => !b.hidden)
+    }
+    $('#threadList [aria-current=true]')?.scrollIntoView({ block: 'nearest' })
+  } else $('#past').onchange = (e) => continueChat(+e.target.value || null)
+  if ($('#question')) {
+    const input = $('#question')
+    input.onfocus = () => {
+      if (input.value === input.defaultValue) input.select()
+    }
+    input.onkeydown = (e) => {
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+        e.preventDefault()
+        if (input.value.trim()) $('#send').click()
+      }
+    }
+    input.oninput = () => {
+      input.style.height = 'auto'
+      input.style.height = Math.min(180, input.scrollHeight + 2) + 'px'
+    }
+  }
   bind('newChat', () => continueChat(null))
   bind('origin', async () => {
     await read(ref.item, locator.fmt)
@@ -319,14 +435,21 @@ async function chat(id, items = [], goal = 'CHAT', a = null, inPage = false) {
       }),
   )
   for (let t of d?.messages || [])
-    for (let k of ['cancel', 'retry', 'revoke'])
+    for (let k of ['retry', 'revoke'])
       bind(k + t.id, async () => {
         await api(`chats/${id}/messages/${t.id}/${k}`, {})
-        await continueChat(id)
+        if (isCurrent()) await continueChat(id)
       })
+  if (running)
+    bind('stopReply', async () => {
+      await api('chats/' + id + '/messages/' + running.id + '/cancel', {})
+      if (isCurrent()) await continueChat(id)
+    })
   bind('send', async (e) => {
+    if (!isCurrent()) return
     let b = e.currentTarget
     b.disabled = true
+    b.querySelector('span').textContent = '发送中…'
     let question = val('question')
     try {
       let next = await api('ask', {
@@ -351,11 +474,10 @@ async function chat(id, items = [], goal = 'CHAT', a = null, inPage = false) {
       await continueChat(next)
     } finally {
       b.disabled = false
+      b.querySelector('span').textContent = '发送'
     }
   })
-  if (!inPage) dialog.scrollTop = dialog.scrollHeight
-  if (running)
-    poll = setTimeout(() => {
-      if (isCurrent() && $('#past')) continueChat(id)
-    }, 700)
+  const scroll = inPage ? $('.thread-scroll') : dialog
+  scroll.scrollTop = scroll.scrollHeight
+  if (running) watchReply(id, running.id, isCurrent, continueChat, scroll)
 }
