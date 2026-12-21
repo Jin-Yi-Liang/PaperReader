@@ -30,7 +30,9 @@ function categories(id, type) {
     renderFilters()
     renderItems()
   }
-  for (let r of [...lib[type + 's'], { id: null, name: '' }]) {
+  const entries = folder ? lib.folders : [...lib.tags, { id: null, name: '' }]
+  if (folder) bind('foldernew', () => createFolder())
+  for (const r of entries) {
     bind(type + (r.id || 'new'), () => {
       $('#edit').innerHTML =
         '<div class="row inset">' +
@@ -68,14 +70,13 @@ function categories(id, type) {
         change({ item: id, type: e.dataset.link, id: +e.value, remove: !e.checked })),
   )
 }
-function createFolder() {
+function createFolder(parent = null) {
   show(
     `<form id="createFolder" class="stack">
     <label>文件夹名称${field('folderName', '输入文件夹名称')}</label>
-    <label>上级文件夹<select id="folderParent">${options([['', '根目录'], ...names()], currentFolder || '')}</select></label>
     <div class="actions">${btn('saveFolder', '创建', 'primary')}</div>
   </form>`,
-    '新建文件夹',
+    parent === null ? '新建文件夹' : '新建子文件夹',
   )
   $('#folderName').focus()
   $('#createFolder').onsubmit = async (e) => {
@@ -83,7 +84,6 @@ function createFolder() {
     const submit = $('#saveFolder')
     submit.disabled = true
     try {
-      const parent = +val('folderParent') || null
       await api('category', {
         type: 'folder',
         name: val('folderName'),
@@ -309,7 +309,8 @@ function folderTree(rows) {
         const toggle = children.has(id)
           ? `<button class="tree-toggle" aria-expanded="${open}" aria-controls="children${id}" aria-label="${open ? '收起' : '展开'} ${esc(name)}">${icon('next')}</button>`
           : ''
-        return `<div class="tree-node"><div class="tree-row">${toggle}${link(id, name)}</div>
+        return `<div class="tree-node"><div class="tree-row">${toggle}${link(id, name)}
+          <button type="button" class="icon child-folder-add" data-new-child="${id}" title="新建子文件夹" aria-label="在 ${esc(name)} 下新建子文件夹">${icon('add')}</button></div>
         ${toggle ? `<div class="tree-children" id="children${id}" ${open ? '' : 'hidden'}>${branch(id)}</div>` : ''}</div>`
       })
       .join('')
@@ -326,7 +327,10 @@ function renderFolderNav() {
   const rows = [[RECENT, '最近阅读'], ...names()]
   if (currentFolder !== null && !rows.some(([id]) => id === currentFolder)) currentFolder = RECENT
   nav.innerHTML = folderTree(rows)
-  bind('newFolder', createFolder)
+  bind('newFolder', () => createFolder())
+  nav.querySelectorAll('[data-new-child]').forEach((button) => {
+    button.onclick = () => createFolder(Number(button.dataset.newChild))
+  })
   nav.querySelectorAll('.tree-toggle').forEach((toggle) => {
     toggle.onclick = () => {
       const row = toggle.closest('.tree-row')
