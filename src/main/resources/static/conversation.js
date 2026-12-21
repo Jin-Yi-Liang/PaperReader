@@ -57,9 +57,43 @@ function replyActions(m) {
   }
   return actions.length ? `<div class="row reply-actions">${actions.join('')}</div>` : ''
 }
+// Parse only assistant replies. Persisted messages and source anchors stay untouched.
+function createAnswerRenderer() {
+  const md = window.markdownit({ html: false, breaks: true })
+  md.validateLink = (url) => /^https?:\/\//i.test(url)
+  md.renderer.rules.link_open = (tokens, i, options, env, renderer) => {
+    tokens[i].attrSet('target', '_blank')
+    tokens[i].attrSet('rel', 'noopener noreferrer')
+    return renderer.renderToken(tokens, i, options)
+  }
+  // Never fetch an image chosen by a model when the conversation opens.
+  md.renderer.rules.image = (tokens, i) => esc(tokens[i].content)
+
+  // Consume TeX before Markdown escapes and emphasis, outside code spans and fences.
+  const atCursor = new RegExp(mathTokens.source, 'y')
+  md.inline.ruler.before('escape', 'formula', (state, silent) => {
+    if (state.src[state.pos] !== '$' && state.src[state.pos] !== '\\') return false
+    atCursor.lastIndex = state.pos
+    const match = atCursor.exec(state.src)
+    if (!match || atCursor.lastIndex > state.posMax) return false
+    if (!silent) state.push('formula', '', 0).meta = match
+    state.pos = atCursor.lastIndex
+    return true
+  })
+  md.renderer.rules.formula = (tokens, i) => renderFormula(tokens[i].meta)
+  return md
+}
+
+let answerRenderer
+function answerHtml(body) {
+  if (!window.markdownit) return mathProse(body)
+  answerRenderer ??= createAnswerRenderer()
+  return answerRenderer.render(body ?? '')
+}
+
 function renderMessage(m, d) {
   let ai = m.role_name === 'assistant'
-  return `<div class="${ai ? 'answer' : 'question'}"><small>${ai ? 'AI 回答' : '我的提问'}</small><div class="prose">${mathProse(m.body)}</div>
+  return `<div class="${ai ? 'answer' : 'question'}"><small>${ai ? 'AI 回答' : '我的提问'}</small><div class="prose">${ai ? answerHtml(m.body) : mathProse(m.body)}</div>
  ${d.refs
    .filter((r) => r.message === m.id)
    .map((r) =>

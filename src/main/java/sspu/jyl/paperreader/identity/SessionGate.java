@@ -21,6 +21,7 @@ public class SessionGate extends OncePerRequestFilter {
           "/catalog.js",
           "/reader.js",
           "/pdf.js",
+          "/webjars/markdown-it/15.0.3/dist/browser/markdown-it.umd.min.js",
           "/math.js",
           "/conversation.js",
           "/arc.js",

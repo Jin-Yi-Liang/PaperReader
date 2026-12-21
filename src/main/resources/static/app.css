@@ -1454,6 +1454,80 @@ blockquote {
   padding: 15px 18px;
   border-radius: 12px;
 }
+.answer .prose {
+  white-space: normal;
+  line-height: 1.75;
+}
+.answer .prose :is(p, ul, ol, pre, blockquote, table, hr) {
+  margin-block: 0.7em;
+}
+.answer .prose :is(h1, h2, h3, h4, h5, h6) {
+  margin: 1.1em 0 0.36em;
+  font-size: 1.05em;
+  line-height: 1.45;
+  letter-spacing: normal;
+}
+.answer .prose :is(h1, h2) {
+  font-size: 1.16em;
+}
+.answer .prose :is(ul, ol) {
+  padding-inline-start: 1.55em;
+}
+.answer .prose li + li {
+  margin-top: 0.28em;
+}
+.answer .prose li::marker {
+  color: var(--accent);
+}
+.answer .prose blockquote {
+  max-height: none;
+  white-space: normal;
+  background: transparent;
+  font-size: inherit;
+}
+.answer .prose :is(pre, table) {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  line-height: 1.55;
+}
+.answer .prose pre {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 12px;
+  tab-size: 4;
+}
+.answer .prose code {
+  font: 0.9em/1.55 ui-monospace, monospace;
+}
+.answer .prose :not(pre) > code {
+  background: #eae8f8;
+  border-radius: 4px;
+  padding: 0.1em 0.3em;
+}
+.answer .prose table {
+  border-collapse: collapse;
+  font-size: 0.94em;
+  overflow-wrap: normal;
+}
+.answer .prose :is(th, td) {
+  border: 1px solid #deddec;
+  padding: 6px 10px;
+}
+.answer .prose th {
+  background: #eeecfa;
+}
+.answer .prose hr {
+  border: 0;
+  border-top: 1px solid #deddec;
+}
+.answer .prose > :first-child {
+  margin-top: 0;
+}
+.answer .prose > :last-child {
+  margin-bottom: 0;
+}
 .answer small,
 .source {
   color: var(--accent);

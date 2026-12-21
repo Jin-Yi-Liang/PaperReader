@@ -39,6 +39,29 @@ class Handler(BaseHTTPRequestHandler):
             payload = json.loads(data["messages"][1]["content"])
             for s in payload["sources"]:
                 text += f" [{s['item']}] " + s["text"][:25]
+            if payload.get("question") in ("What is selected?", "global topic"):
+                text += r"""
+
+**结论的不确定性说明**：
+* 基于提供的文本片段 [item 1]。
+* 公式 \(x_1 + x_2\) 和 $a^2$。
+
+### 示例
+1. 保留 `**代码**`。
+2. [来源](https://arxiv.org/)
+
+| 符号 | 含义 |
+| --- | --- |
+| $n$ | 长度 |
+
+```python
+print("$x$ **raw**")
+```
+
+$$\sum_{i=1}^n x_i$$
+
+<img src="x"> ![remote](https://example.org/image) [unsafe](javascript:void)
+"""
         except (ValueError, KeyError, TypeError):
             pass
         self.send_response(200)

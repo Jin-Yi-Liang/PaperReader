@@ -25,15 +25,20 @@ function typeset(tex, displayMode = false) {
   }
 }
 
+// Single-dollar math needs tight delimiters; a price such as $10 cannot close it.
+const mathTokens = /\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)|\$\$([\s\S]+?)\$\$|(?<![\\$])\$(?![\s$])((?:\\[^\n]|[^\\\n$])+?)(?<!\s)\$(?![\d$])/g
+
+function renderFormula(match) {
+  return typeset(match[1] ?? match[2] ?? match[3] ?? match[4], !!(match[1] || match[3])) ?? esc(match[0])
+}
+
 function mathProse(value) {
   const text = String(value ?? '')
-  // Single-dollar math needs tight delimiters; a price such as $10 cannot close it.
-  const tokens = /\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)|\$\$([\s\S]+?)\$\$|(?<![\\$])\$(?![\s$])((?:\\[^\n]|[^\\\n$])+?)(?<!\s)\$(?![\d$])/g
   let html = '',
     cursor = 0
-  for (const m of text.matchAll(tokens)) {
+  for (const m of text.matchAll(mathTokens)) {
     html += esc(text.slice(cursor, m.index))
-    html += typeset(m[1] ?? m[2] ?? m[3] ?? m[4], !!(m[1] || m[3])) ?? esc(m[0])
+    html += renderFormula(m)
     cursor = m.index + m[0].length
   }
   return html + esc(text.slice(cursor))

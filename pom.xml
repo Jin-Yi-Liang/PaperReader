@@ -24,6 +24,18 @@
     <dependencies>
         <dependency>
             <groupId>org.webjars.npm</groupId>
+            <artifactId>markdown-it</artifactId>
+            <version>15.0.3</version>
+            <!-- The browser bundle already includes the parser's dependencies. -->
+            <exclusions>
+                <exclusion>
+                    <groupId>*</groupId>
+                    <artifactId>*</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <dependency>
+            <groupId>org.webjars.npm</groupId>
             <artifactId>katex</artifactId>
             <version>0.16.47</version>
             <exclusions>
