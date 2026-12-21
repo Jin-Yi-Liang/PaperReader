@@ -4,9 +4,9 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import java.util.List;
 import org.junit.jupiter.api.Test;
-import org.springframework.web.server.ResponseStatusException;
 import sspu.jyl.paperreader.domain.*;
 import sspu.jyl.paperreader.domain.DocumentView.*;
+import sspu.jyl.paperreader.domain.InvalidInput;
 
 class DomainTest {
   DocumentView doc =
@@ -17,18 +17,16 @@ class DomainTest {
   void offsets() {
     assertEquals("a", doc.resolve(new Anchor("HTML", "digest", 0, 4, 0, 5, "a"), true));
     assertThrows(
-        ResponseStatusException.class,
-        () -> doc.resolve(new Anchor("HTML", "old", 0, 4, 0, 5, "a"), true));
+        InvalidInput.class, () -> doc.resolve(new Anchor("HTML", "old", 0, 4, 0, 5, "a"), true));
     assertThrows(
-        ResponseStatusException.class,
-        () -> doc.resolve(new Anchor("HTML", "digest", 0, 3, 0, 4, "a"), true));
+        InvalidInput.class, () -> doc.resolve(new Anchor("HTML", "digest", 0, 3, 0, 4, "a"), true));
   }
 
   @Test
   void selectionBoundary() {
     var a = new Anchor("HTML", "digest", 0, 4, 1, 3, "a\nend");
     assertEquals(a.quote(), doc.resolve(a, false));
-    assertThrows(ResponseStatusException.class, () -> doc.resolve(a, true));
+    assertThrows(InvalidInput.class, () -> doc.resolve(a, true));
   }
 
   @Test

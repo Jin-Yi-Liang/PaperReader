@@ -37,7 +37,7 @@ set -a
 source "$HOME/.config/paperreader/local.env"
 set +a
 mvn clean verify
-java -jar target/paper-reader-0.1.0.jar
+java -jar target/paper-reader-*.jar
 ```
 
 示例使用 [127.0.0.1:19230](http://127.0.0.1:19230/)。默认会话超时 8 小时。系统 Qwen 的根地址与每个个人模型地址都必须在 MODEL_ENDPOINTS 中精确列出，不跟随重定向。只允许可信服务，公网用 HTTPS，HTTP 仅用于显式批准的内部服务或本机。使用兼容 chat/completions 的服务，系统路径可单独设置。只有 VISION_MODELS 列出的模型能处理显式框选。设置真实模型后，翻译、问题、图像或任务执行会把所选内容发送至相应服务，可能产生费用。未配置模型仍可管理和阅读文献。
@@ -62,11 +62,29 @@ PYTHON=.venv/bin/python bash tests/accept.sh
 
 完整脚本还依赖本机 Google Chrome、arXiv 和 W3C 文件可用。它在临时库中创建测试账号和审计记录，并测试真实删除。不要把 tests/integration.py 单独指向用户数据库。脚本不调用外部推理服务。
 
-## 源码走读
+## 后端分层与源码走读
 
-- `library/Importer.java` 处理身份和条目，`ImportTransfers.java` 并发调度，`EditionStore.java` 提交文件和版本，`static/reader.js` 的 watchFormats 更新可用格式。
-- `static/pdf.js` 的 pdfMapping 在 PDF.js 文字层与 PDFBox 页内文本间转换位置。`static/reader.js` 的 capture 生成选区，`static/conversation.js` 发出 POST /api/ask。
-- `agent/Conversations.java` 确认会话归属和固定位置，展开个人条目并建立授权。资源快照不能替代授权。
-- `agent/Execution.java` 创建尝试并调度。`agent/Access.java` 校验授权、版本和可复用历史，`reading/Documents.java` 读取原文。
-- `agent/AgentRuntime.java` 隔离模型调用，默认实现为 `infra/ChatAdapter.java`。成功后 Execution 在事务内保存可见消息、引用和运行索引。
-- 服务端目录是 `src/main/java/sspu/jyl/paperreader/`，静态资源在 `src/main/resources/static/`。
+后端在 [sspu.jyl.paperreader](src/main/java/sspu/jyl/paperreader/) 中采用 Controller → Service → DAO 三层结构。切换旧分支后请先执行 `mvn clean verify` 清掉已移动的类，避免 Spring 同时扫描到新旧路由。
+
+| 层 | 主要职责 |
+| --- | --- |
+| [controller](src/main/java/sspu/jyl/paperreader/controller/) | 接收 HTTP 请求、从会话提取身份、处理上传和 SSE，统一映射业务错误。SessionGate 在进入接口前检查权限。 |
+| [service](src/main/java/sspu/jyl/paperreader/service/) | 按 identity、library、reading、agent、academic 和 storage 组织业务流程。服务决定资源归属、任务权限、事务范围和重试策略。 |
+| [dao](src/main/java/sspu/jyl/paperreader/dao/) | 按用途提供具名查询和写操作，封装 SQL、参数绑定与行锁。Sql 限于包内使用。 |
+| [domain](src/main/java/sspu/jyl/paperreader/domain/) | 保留原文定位、来源版本、文件夹环检测、任务状态和授权规则。业务错误独立于 HTTP 状态码。 |
+| [infra](src/main/java/sspu/jyl/paperreader/infra/) | 负责文件系统、外部 HTTP 和模型协议适配。 |
+
+### 选区问答
+
+1. `static/reader.js` 捕捉选区，`static/conversation.js` 提交 `POST /api/ask`。PDF 文字层与页内原文的映射在 `static/pdf.js`。
+2. [ConversationController](src/main/java/sspu/jyl/paperreader/controller/ConversationController.java) 把当前用户和请求交给 [ConversationService](src/main/java/sspu/jyl/paperreader/service/agent/ConversationService.java)。服务校验选区和会话归属，在一个事务中通过 ConversationDao、ExecutionDao 建立消息、引用、授权、任务和首次尝试，提交后才启动后台工作。
+3. [ExecutionService](src/main/java/sspu/jyl/paperreader/service/agent/ExecutionService.java) 调用 AccessService 复核授权、当前版本和可复用历史，通过 DocumentService 获取原文。模型请求经 AgentRuntime 和 ChatAdapter 在数据库事务外执行。
+4. ReplyStreamController 管理浏览器连接。ReplyStreamService 仅在当前任务与历史授权仍有效时发布预览。完整回答返回后，ExecutionService 在事务内再次复核权限，通过 [ExecutionDao](src/main/java/sspu/jyl/paperreader/dao/ExecutionDao.java) 保存消息、引用和运行索引。
+
+### 导入与清理
+
+ImportService 管理个人条目，ImportTransfers 调度双格式下载，EditionService 与 EditionDao 提交共享版本及资源。首份资源落库后即可打开。后续到达的格式由前端 watchFormats 更新。StorageService 在写文件前注册事务回滚清理，失败时通过 CleanupDao 独立记录重试。
+
+### 回归边界
+
+`HttpContractTest` 对照 [HTTP 接口清单](src/test/resources/http-contract.txt) 检查方法、路径、参数、请求体第一层字段和显式响应类型。清单来自合并后的 `master` 提交 `76e32fc`。有意调整 API 时同步审查调用方和清单。LayeringTest 检查各层源码依赖与 SQL 所在位置。运行时的身份、权限、事务和前端行为由上述 MySQL 与 Chrome 验收补充。

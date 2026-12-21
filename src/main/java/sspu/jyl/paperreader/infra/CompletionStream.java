@@ -4,7 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.util.concurrent.Flow;
-import sspu.jyl.paperreader.agent.AgentRuntime;
+import sspu.jyl.paperreader.service.agent.AgentRuntime;
 
 /** One chat-completions response. Only the visible answer is eligible for conversation history. */
 final class CompletionStream implements Flow.Subscriber<String> {

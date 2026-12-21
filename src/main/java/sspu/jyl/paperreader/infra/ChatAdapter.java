@@ -9,7 +9,8 @@ import java.util.*;
 import java.util.concurrent.*;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
-import sspu.jyl.paperreader.agent.*;
+import sspu.jyl.paperreader.domain.ModelChoice;
+import sspu.jyl.paperreader.service.agent.*;
 
 @Component
 public record ChatAdapter(ObjectMapper json, Environment env) implements AgentRuntime {
@@ -21,18 +22,14 @@ public record ChatAdapter(ObjectMapper json, Environment env) implements AgentRu
           .build();
 
   public Reply generate(
-      Models.Choice model, String instructions, String context, List<String> pngImages)
+      ModelChoice model, String instructions, String context, List<String> pngImages)
       throws IOException, InterruptedException {
     return stream(model, instructions, context, pngImages, null);
   }
 
   @Override
   public Reply stream(
-      Models.Choice model,
-      String instructions,
-      String context,
-      List<String> pngImages,
-      Output output)
+      ModelChoice model, String instructions, String context, List<String> pngImages, Output output)
       throws IOException, InterruptedException {
     var content = new ArrayList<Object>();
     content.add(Map.of("type", "text", "text", context));

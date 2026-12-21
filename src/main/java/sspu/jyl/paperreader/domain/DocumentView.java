@@ -2,8 +2,6 @@ package sspu.jyl.paperreader.domain;
 
 import java.util.*;
 import java.util.regex.*;
-import org.springframework.http.HttpStatus;
-import org.springframework.web.server.ResponseStatusException;
 
 /** Immutable text used by the browser, the locator validator and the agent. */
 public record DocumentView(String fmt, String hash, List<Block> blocks) {
@@ -67,7 +65,7 @@ public record DocumentView(String fmt, String hash, List<Block> blocks) {
   }
 
   private static void check(boolean ok, String msg) {
-    if (!ok) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, msg);
+    if (!ok) throw new InvalidInput(msg);
   }
 
   private static boolean boundary(String s, int i) {

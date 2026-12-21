@@ -5,7 +5,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import org.junit.jupiter.api.Test;
-import sspu.jyl.paperreader.agent.AgentRuntime;
+import sspu.jyl.paperreader.service.agent.AgentRuntime;
 
 class CompletionStreamTest implements AgentRuntime.Output {
   private final StringBuilder preview = new StringBuilder();

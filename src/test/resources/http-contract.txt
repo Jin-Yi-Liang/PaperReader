@@ -1,0 +1,41 @@
+DELETE /api/items/{id} session:uid:long path:id:long
+DELETE /api/models/{id} session:uid:long path:id:long
+DELETE /api/read/{id}/{type}/{key} session:uid:long path:id:long path:type:String path:key:long
+GET /api/academic/{id} session:uid:long path:id:long
+GET /api/admin/audit session:uid:long
+GET /api/blog
+GET /api/blog/{id} path:id:long
+GET /api/chats session:uid:long
+GET /api/chats/{chat}/messages/{message}/stream session:uid:long path:chat:long path:message:long -> text/event-stream
+GET /api/chats/{id} session:uid:long path:id:long
+GET /api/files/{run}/{kind} session:uid:long path:run:long path:kind:String -> application/octet-stream
+GET /api/imports session:uid:long
+GET /api/library session:uid:long param:query:String= param:discover:boolean=false param:tag:Set?
+GET /api/me session:uid:long
+GET /api/models session:uid:long
+GET /api/read/{id} session:uid:long path:id:long param:fmt:String? -> application/json
+GET /api/read/{id}/formats session:uid:long path:id:long
+GET /api/read/{id}/image session:uid:long path:id:long param:fmt:String param:hash:String param:block:int param:index:int -> image/png
+GET /api/read/{id}/pdf session:uid:long path:id:long param:hash:String? -> application/pdf
+POST /api/admin/roles session:uid:long json(username:String,admin:boolean,reason:String)
+POST /api/admin/{id} session:uid:long path:id:long param:action:String param:reason:String param:token:String= param:title:String= param:file:MultipartFile?
+POST /api/admin/{id}/preview session:uid:long path:id:long
+POST /api/ask session:uid:long json(chat:Long,item:Long,anchor:Anchor,question:String,goal:String,items:List,library:boolean,model:Long)
+POST /api/blog session:uid:long json(title:String,body:String)
+POST /api/category session:uid:long json(type:String,id:Long,name:String,parent:Long,item:Long,remove:boolean)
+POST /api/chats/{chat}/messages/{message}/{action} session:uid:long path:chat:long path:message:long path:action:String
+POST /api/import session:uid:long json(input:String)
+POST /api/join/{paper} session:uid:long path:paper:long
+POST /api/login json(username:String,password:String)
+POST /api/logout
+POST /api/models session:uid:long json(model:String,endpoint:String,key:String,primary:boolean)
+POST /api/models/{id}/default session:uid:long path:id:long
+POST /api/read/{id}/mark session:uid:long path:id:long json(kind:String,anchor:Anchor,body:String,highlight:Long)
+POST /api/read/{id}/note session:uid:long path:id:long json(note:Long,title:String,body:String)
+POST /api/read/{id}/progress session:uid:long path:id:long json(fmt:String,hash:String,block:int,ratio:double)
+POST /api/read/{id}/translate session:uid:long path:id:long json(anchor:Anchor,scope:String,model:Long)
+POST /api/register json(username:String,password:String)
+POST /api/settings session:uid:long json(language:String,font:int,mode:String)
+POST /api/tasks/{id}/{action} session:uid:long path:id:long path:action:String
+POST /api/upload session:uid:long param:file:MultipartFile
+PUT /api/read/{id}/mark/{key} session:uid:long path:id:long path:key:long json(body:String)
