@@ -261,6 +261,66 @@ let chatRequest = 0
 let assistantChats = []
 let assistantSelection
 let assistantId
+const assistantSizeKey = 'paperreader.assistantWidth'
+let preferredWidth = Number(localStorage.getItem(assistantSizeKey))
+
+function syncAssistantWidth() {
+  if ($('#assistantPanel').hidden || innerWidth <= 1000) return
+  const viewport = document.documentElement.clientWidth
+  const reader = main.dataset.page === 'last'
+  const reserved = reader
+    ? 480 + $('.rail').offsetWidth + $('#chapterPane').offsetWidth + $('.reader aside').offsetWidth
+    : 320 + main.offsetLeft + 2 * parseFloat(getComputedStyle(main).paddingLeft) + 24
+  const max = Math.max(320, Math.floor(Math.min(viewport * .6, viewport - reserved)))
+  const width = clamp(preferredWidth || Math.round(clamp(viewport * .32, 368, 472)), 320, max)
+  const handle = $('#assistantResize')
+  handle.setAttribute('aria-valuemax', max)
+  handle.setAttribute('aria-valuenow', width)
+  handle.setAttribute('aria-valuetext', width + ' 像素')
+  document.body.style.setProperty('--assistant-width', width + 'px')
+}
+
+function bindAssistantResize() {
+  const handle = $('#assistantResize')
+  let drag
+  const width = () => Number(handle.getAttribute('aria-valuenow'))
+  function resize(value, position = readingPosition()) {
+    preferredWidth = Math.round(value)
+    syncAssistantWidth()
+    if (position) restorePosition(position)
+  }
+  function save() {
+    preferredWidth = width()
+    localStorage.setItem(assistantSizeKey, preferredWidth)
+  }
+  handle.onpointerdown = (event) => {
+    if (!event.isPrimary || event.button !== 0) return
+    drag = { x: event.clientX, width: width(), position: readingPosition() }
+    handle.setPointerCapture(event.pointerId)
+    document.body.classList.add('resizing-assistant')
+  }
+  handle.onpointermove = (event) => {
+    if (drag && handle.hasPointerCapture(event.pointerId))
+      resize(Math.max(320, drag.width + drag.x - event.clientX), drag.position)
+  }
+  handle.onlostpointercapture = () => {
+    document.body.classList.remove('resizing-assistant')
+    if (drag && width() !== drag.width) save()
+    drag = null
+  }
+  handle.ondblclick = () => {
+    localStorage.removeItem(assistantSizeKey)
+    resize(0)
+  }
+  handle.onkeydown = (event) => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+    event.preventDefault()
+    if (event.key === 'Home') resize(320)
+    else if (event.key === 'End') resize(innerWidth)
+    else resize(width() + (event.key === 'ArrowLeft' ? 24 : -24))
+    save()
+  }
+}
 
 function showAssistant(open) {
   const panel = $('#assistantPanel')
@@ -271,6 +331,7 @@ function showAssistant(open) {
   document.body.classList.toggle('assistant-open', open)
   if (open && changed) {
     makeReaderRoom('assistant')
+    syncAssistantWidth()
     if ($('#translationPreview')) $('#translationPreview').hidden = true
   }
   toggle.setAttribute('aria-expanded', String(open))
@@ -281,6 +342,7 @@ function showAssistant(open) {
 }
 
 function syncAssistantPage() {
+  syncAssistantWidth()
   syncMaterials()
   const filter = $('#threadMode')
   if (!filter) return
@@ -311,6 +373,11 @@ function toggleAssistant() {
   $('#toggleThreads')?.focus()
 }
 
+function chatDate(activity) {
+  return activity ? new Date(activity).toLocaleString('zh-CN', {
+    month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit',
+  }) : ''
+}
 function refreshChatHistory() {
   const panel = $('#threadList')
   if (!panel || $('#assistantHistory').hidden) return
@@ -334,9 +401,7 @@ function refreshChatHistory() {
     const a = c.locator ? JSON.parse(c.locator) : null
     const chapter = (currentItem !== null && c.item === currentItem && chapterTitleFor(a)) || c.chapter_title
     const position = anchorPositionLabel(a, chapter)
-    const date = c.activity ? new Date(c.activity).toLocaleString('zh-CN', {
-      month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit',
-    }) : ''
+    const date = chatDate(c.activity)
     const meta = [position || '全局', c.item !== currentItem && c.paper_title].filter(Boolean).join(' · ')
     const title = chatTitle(c)
     const chars = Array.from(title)
@@ -517,6 +582,9 @@ async function chat(id, items = [], goal = 'CHAT', a = null, item = a ? lastItem
   const running = d?.messages.find((m) => ['NEW', 'RUNNING'].includes(m.reply_status))
   const locator = a || (ref ? JSON.parse(ref.locator) : null)
   const sourceItem = ref ? ref.item : item
+  if (!background && main.dataset.page === 'last') {
+    focusPassage(sourceItem === lastItem && !locator?.region ? locator : null)
+  }
   const chapter = (sourceItem === lastItem && main.dataset.page === 'last' && chapterTitleFor(locator)) || ref?.chapter_title
   const position = anchorPositionLabel(locator, chapter)
   const locatorSummary = locator?.region && locator.fmt === 'PDF'

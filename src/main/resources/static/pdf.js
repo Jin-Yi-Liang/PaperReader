@@ -158,6 +158,7 @@ async function embedPdf(panel, view, url, position, onChapters) {
     doc,
     observer,
     resize,
+    resizeTimer,
     disposed = false,
     zoom = 1,
     fit = false,
@@ -289,6 +290,7 @@ async function embedPdf(panel, view, url, position, onChapters) {
       disposed = true
       observer?.disconnect()
       resize?.disconnect()
+      clearTimeout(resizeTimer)
       job?.destroy().catch(() => {})
     },
     update() {
@@ -341,7 +343,10 @@ async function embedPdf(panel, view, url, position, onChapters) {
     resize = new ResizeObserver(() => {
       if (panel.clientWidth !== width && !disposed) {
         width = panel.clientWidth
-        rescale(zoom, fit)
+        clearTimeout(resizeTimer)
+        if (document.body.classList.contains('resizing-assistant'))
+          resizeTimer = setTimeout(() => rescale(zoom, fit), 100)
+        else rescale(zoom, fit)
       }
     })
     resize.observe(panel)

@@ -278,8 +278,21 @@ def run(browser):
     click("#closeChapters")
     click("#assistantToggle")
     expect(node("#assistantPanel")).to_be_visible()
+    handle = node("#assistantResize")
+    original_width = node("#assistantPanel").bounding_box()["width"]
+    grip = handle.bounding_box()
+    page.mouse.move(grip["x"] + 5, 250)
+    page.mouse.down()
+    page.mouse.move(grip["x"] - 115, 250, steps=6)
+    page.mouse.up()
+    expect(node("#assistantPanel")).to_have_css("width", f"{int(original_width + 120)}px")
+    handle.press("End")
+    assert node(".reading").bounding_box()["width"] >= 480
+    handle.dblclick()
+    expect(node("#assistantPanel")).to_have_css("width", f"{int(original_width)}px")
     for width in (1440, 1001, 641, 390, 320):
         page.set_viewport_size({"width": width, "height": 844})
+        assert handle.is_visible() == (width > 1000)
         check_layout()
         assert page.evaluate("""() => {
             const rail = document.querySelector('.rail').getBoundingClientRect()
@@ -375,7 +388,8 @@ def run(browser):
     assert page.evaluate("[...CSS.highlights.get('focus')][0].startOffset") == len(
         "page 0 repeated text and "
     )
-    expect(node("#pin2")).to_contain_text("What is selected?")
+    expect(node("#pin2")).to_have_attribute("title", "What is selected?")
+    assert page.evaluate("!CSS.highlights.has('questions') && CSS.highlights.has('annotations')")
     click("#pin2")
     expect(node("#assistantPanel")).to_be_visible()
     expect(node(".answer")).to_have_count(1)
@@ -393,6 +407,20 @@ def run(browser):
     click("#closeChapters")
     fill("#question", "continue")
     click("#send")
+    expect(node(".answer")).to_have_count(2)
+    click("#closeAssistant")
+    select_repeat()
+    click("#ask")
+    expect(node("#assistantTitle")).to_have_text("选区问答")
+    fill("#question", "Another question")
+    click("#send")
+    expect(node(".answer")).to_contain_text("mock test")
+    click("#closeAssistant")
+    expect(node("#block0 .pin")).to_have_count(1)
+    expect(node("#block0 .pin")).to_have_text("2")
+    click("#block0 .pin")
+    expect(node(".question-list:visible button")).to_have_count(2)
+    node(".question-list button").filter(has_text="What is selected?").click()
     expect(node(".answer")).to_have_count(2)
     click("#closeAssistant")
     click("#backLib")
@@ -429,6 +457,38 @@ def run(browser):
     click("#translate")
     expect(node("#translations details")).to_have_count(2)
     click("#closePreview")
+    click("#closePane")
+    # Overlapping selections in an HTML paragraph must not push the next block down.
+    block = page.evaluate("""() => [...document.querySelectorAll('.text.p')]
+        .find(el => el.firstChild?.nodeType === Node.TEXT_NODE && el.firstChild.length >= 5)
+        .dataset.index""")
+    paragraph = node("#text" + block)
+    marker = node(f"#block{block} .pin")
+    original_height = node(f"#block{block}").bounding_box()["height"]
+    for start in (0, 1):
+        paragraph.evaluate("el => el.scrollIntoView({block:'start'})")
+        page.wait_for_timeout(50)
+        paragraph.evaluate("""(el, start) => {
+            const n = el.firstChild
+            getSelection().setBaseAndExtent(n,start,n,start + 4)
+            el.dispatchEvent(new MouseEvent('mouseup',{bubbles:true}))
+        }""", start)
+        click("#ask")
+        expect(node("#assistantTitle")).to_have_text("选区问答")
+        fill("#question", f"Overlapping question {start}")
+        click("#send")
+        expect(node(".answer")).to_contain_text("mock test")
+        click("#closeAssistant")
+    expect(marker).to_have_text("2")
+    assert node(f"#block{block}").bounding_box()["height"] == original_height
+    marker.click()
+    choices = node(".question-list:visible button")
+    expect(choices).to_have_count(2)
+    choices.filter(has_text="Overlapping question 1").hover()
+    until("CSS.highlights.has('focus') && [...CSS.highlights.get('focus')][0].startOffset === 1")
+    page.keyboard.press("Escape")
+    expect(choices).to_have_count(0)
+    until("!CSS.highlights.has('focus')")
     click("#railnotes")
     click("#note")
     fill("#nt", "A note")
@@ -437,6 +497,8 @@ def run(browser):
     expect(node("#notes")).to_contain_text("A note")
     click("#backLib")
     click("#assistantToggle")
+    click("#toggleThreads")
+    node("[data-chat]").filter(has_text="global topic").click()
     expect(node("#assistantPanel")).to_be_visible()
     expect(node(".messages")).to_contain_text("global topic")
     click("#newChat")
@@ -483,8 +545,23 @@ def run(browser):
     expect(node(".setting-section").nth(1)).to_contain_text("vision")
     click('#workspace [data-folder="0"]')
     click("#items .title:has-text('local.pdf')")
+    # Hold one request while the user pauses. Only the current page may finish.
+    pending = []
+    route = "**/api/read/*/translate"
+    page.route(route, lambda intercepted: pending.append(intercepted))
+    click("#fullEntry")
+    expect(node("#full")).to_have_text("暂停翻译")
+    click("#full")
+    expect(node("#fullEntry")).to_be_disabled()
+    assert len(pending) == 1
+    pending[0].continue_()
+    expect(node("#progress")).to_have_text("已暂停 1 / 4")
+    expect(node("#fullEntry")).to_have_text("继续全文翻译")
+    assert len(pending) == 1
+    page.unroute(route)
     click("#fullEntry")
     expect(node("#progress")).to_have_text("完成 4 / 4")
+    expect(node("#translations details")).to_have_count(5)
     page.reload(wait_until="domcontentloaded")
     click("#railtranslations")
     expect(node("#progress")).to_have_text("完成 4 / 4")
@@ -524,6 +601,19 @@ def run(browser):
     expect(post).to_be_visible()
     click('#workspace [data-folder="0"]')
     expect(node(".pick")).to_have_count(2)
+    click("#displayMenu summary")
+    click("#grid")
+    for width in (1440, 390):
+        page.set_viewport_size({"width": width, "height": 900})
+        check_layout()
+        for row in node(".cards .paper-row:not(.headings)").all():
+            title = row.locator(".title").bounding_box()
+            for selector in (".pick", "summary"):
+                rect = row.locator(selector).bounding_box()
+                assert abs(rect["y"] + rect["height"] / 2 - title["y"] - 11) < 5
+    page.set_viewport_size({"width": 1440, "height": 900})
+    click("#displayMenu summary")
+    click("#list")
     click("#sortMenu summary")
     click('#sortMenu button[value="old"]')
     expect(node("#sortLabel")).to_have_text("最早添加")

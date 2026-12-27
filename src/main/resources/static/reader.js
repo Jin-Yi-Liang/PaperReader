@@ -52,15 +52,24 @@ function range(a) {
   r.setEnd(...end)
   return r
 }
+// PDF text layers are replaced on zoom. Keep the locator, never a detached Range.
+let focusedPassage, focusTimer
+function paintFocus() {
+  const r = focusedPassage && range(focusedPassage)
+  if (r) CSS.highlights?.set('focus', new Highlight(r))
+  else CSS.highlights?.delete('focus')
+}
+function focusPassage(locator) {
+  clearTimeout(focusTimer)
+  focusedPassage = locator
+  paintFocus()
+  if (locator) focusTimer = setTimeout(() => focusPassage(null), 3000)
+}
 function paint() {
   if (!CSS.highlights) return
-  for (let [name, arr] of [
-    ['annotations', book.marks],
-    ['questions', book.chats],
-  ]) {
-    let ranges = arr.map((x) => range(JSON.parse(x.locator))).filter(Boolean)
-    CSS.highlights.set(name, new Highlight(...ranges))
-  }
+  const ranges = book.marks.map((x) => range(JSON.parse(x.locator))).filter(Boolean)
+  CSS.highlights.set('annotations', new Highlight(...ranges))
+  paintFocus()
 }
 async function jump(a) {
   if (a.fmt !== book.view.fmt) await read(lastItem, a.fmt)
@@ -88,7 +97,7 @@ async function jump(a) {
   const panel = $('.page')
   panel.scrollTop +=
     r.getBoundingClientRect().top - panel.getBoundingClientRect().top - panel.clientHeight * 0.32
-  CSS.highlights?.set('focus', new Highlight(r))
+  focusPassage(a)
   selection = a
   $('#tools').hidden = true
 }
@@ -154,25 +163,76 @@ function fullPlan() {
   const todo = indices.filter((i) => !complete.has(i))
   const total = indices.length
   const done = total - todo.length
-  const running = $('#full').disabled
-  $('#progress').textContent = !total
-    ? '无可提取的文字'
-    : !todo.length
-      ? '完成 ' + done + ' / ' + total
-      : started || running
-        ? (running ? '全文翻译 ' : '已翻译 ') + done + ' / ' + total
-        : ''
-  $('#full span').textContent = started && todo.length && !running ? '继续全文翻译' : '全文翻译'
-  const label =
-    !todo.length && total ? '查看译文' : running ? '翻译中' : $('#full span').textContent
-  const entry = $('#fullEntry')
-  entry.querySelector('span').textContent = label
-  entry.title = label
-  entry.setAttribute('aria-label', label)
-  return todo
+  return { todo, done, total, started }
+}
+function renderFullProgress({ done, total, started } = fullPlan()) {
+  const state = book.fullState
+  const running = state === 'running'
+  const pausing = state === 'pausing'
+  const finished = total > 0 && done === total
+  const unit = book.view.fmt === 'PDF' ? '页' : '段'
+  const status = {
+    running: '翻译中',
+    pausing: '本' + unit + '完成后暂停',
+    paused: '已暂停',
+    failed: '翻译中断',
+  }
+  const meter = $('#fullMeter')
+  meter.hidden = !total || !(started || status[state])
+  meter.max = total || 1
+  meter.value = done
+  const progress = $('#progress')
+  if (!total) progress.textContent = '无可提取的文字'
+  else if (meter.hidden) progress.textContent = ''
+  else progress.textContent = (finished ? '完成' : status[state] || '已翻译') + ' ' + done + ' / ' + total
+  const [label, symbol] = finished ? ['查看译文', 'translate']
+    : pausing ? ['正在暂停…', 'pause']
+    : running ? ['暂停翻译', 'pause']
+    : started || state === 'failed' ? ['继续全文翻译', 'play'] : ['全文翻译', 'translate']
+  for (const button of [$('#fullEntry'), $('#full')]) {
+    if (button.title !== label) {
+      button.innerHTML = icon(symbol) + '<span>' + label + '</span>'
+      button.title = label
+      button.setAttribute('aria-label', label)
+    }
+    button.disabled = pausing || (!total && button.id === 'full')
+  }
+  $('#readerModel').disabled = running || pausing
+}
+
+// Only queue the next block after the current request has been saved by the server.
+async function toggleFullTranslation() {
+  const data = book
+  if (data.fullState === 'pausing') return
+  if (data.fullState === 'running') {
+    data.fullState = 'pausing'
+    renderFullProgress()
+    return
+  }
+  const plan = fullPlan()
+  if (!plan.todo.length) {
+    $('#translations details')?.scrollIntoView({ block: 'nearest' })
+    return
+  }
+  const panel = $('.page')
+  const model = modelId('readerModel') ?? models.configs.find((m) => m.is_default)?.id ?? 0
+  data.fullState = 'running'
+  renderFullProgress(plan)
+  try {
+    for (const i of plan.todo) {
+      if (book !== data || !panel.isConnected || data.fullState !== 'running') break
+      await translate(anchor(i), 'FULL_PAPER', model)
+    }
+    data.fullState = data.fullState === 'pausing' ? 'paused' : 'idle'
+  } catch (error) {
+    data.fullState = 'failed'
+    if (book === data && panel.isConnected) notify(error.message)
+  } finally {
+    if (book === data && panel.isConnected) renderFullProgress()
+  }
 }
 function translations(previewId = null) {
-  fullPlan()
+  renderFullProgress()
   let arr = book.translations.filter((t) => {
     const a = JSON.parse(t.locator)
     return a.fmt === book.view.fmt && a.hash === book.view.hash
@@ -307,6 +367,7 @@ function openPanel(id) {
   const pos = readingPosition()
   makeReaderRoom('tools')
   aside.hidden = false
+  syncAssistantWidth()
   if (pos) restorePosition(pos)
   tab(id)
   $('#panelToggle').setAttribute('aria-expanded', 'true')
@@ -315,6 +376,7 @@ function closePanel() {
   const aside = $('.reader aside')
   const pos = !aside.hidden && readingPosition()
   aside.hidden = true
+  syncAssistantWidth()
   if (pos) restorePosition(pos)
   $('#panelToggle').setAttribute('aria-expanded', 'false')
   setActiveTool(null)
@@ -375,6 +437,66 @@ async function addMark(kind, a, body, highlight) {
   tab('history')
   if ($('.reader aside').hidden) notify(kind === 'HIGHLIGHT' ? '已高亮' : '评论已保存')
 }
+function renderQuestionPins(groups) {
+  for (const container of all('.pins:not(:empty)')) container.replaceChildren()
+  for (const [block, questions] of groups) {
+    const container = $('#block' + block + ' .pins')
+    if (!container) continue
+    const first = questions[0]
+    const count = questions.length
+    const label = (book.view.fmt === 'PDF' ? '本页提问' : '本段提问') + ' · ' + count
+    const pin = document.createElement('button')
+    pin.className = 'pin'
+    pin.id = 'pin' + first.index
+    pin.innerHTML = icon('comment') + '<span>' + count + '</span>'
+    pin.title = count === 1 ? first.chat.title : label
+    pin.setAttribute('aria-label', count === 1 ? '查看提问：' + first.chat.title : label)
+    container.append(pin)
+    if (count === 1) {
+      pin.onclick = first.open
+      continue
+    }
+    const list = document.createElement('div')
+    list.className = 'question-list'
+    list.popover = 'auto'
+    list.setAttribute('aria-label', label)
+    list.setAttribute('role', 'group')
+    list.innerHTML = '<strong>' + label + '</strong>'
+    container.append(list)
+    pin.popoverTargetElement = list
+    for (const { chat, locator, open } of questions) {
+      const row = document.createElement('button')
+      row.title = chat.title
+      row.innerHTML = `<span>${esc(chat.title)}</span><time></time>
+        <small>${esc(locator.region ? '图像区域' : locator.quote.slice(0, 100))}</small>`
+      row.onmouseenter = row.onfocus = () => focusPassage(locator.region ? null : locator)
+      row.onclick = () => {
+        list.hidePopover()
+        open()
+      }
+      list.append(row)
+    }
+    list.ontoggle = async (event) => {
+      if (event.newState !== 'open') return
+      const pos = pin.getBoundingClientRect()
+      list.dataset.scroll = scrollKey($('.page'))
+      const top = pos.bottom + 6 + list.offsetHeight <= innerHeight
+        ? pos.bottom + 6 : Math.max(8, pos.top - list.offsetHeight - 6)
+      list.style.top = top + 'px'
+      list.style.left = clamp(pos.right - list.offsetWidth, 8, innerWidth - list.offsetWidth - 8) + 'px'
+      // The reading API only returns titles and anchors. Reuse history for optional dates.
+      const chats = assistantChats.length ? assistantChats : await api('chats')
+      if (!list.isConnected || !list.matches(':popover-open')) return
+      const dates = new Map(chats.map((c) => [c.id, c.activity]))
+      list.querySelectorAll('time').forEach((time, i) => {
+        time.textContent = chatDate(dates.get(questions[i].chat.id))
+      })
+    }
+  }
+}
+function scrollKey(panel) {
+  return panel.scrollLeft + ',' + panel.scrollTop
+}
 function sidebar() {
   let base = 'read/' + lastItem + '/',
     records = [...book.marks, ...book.chats]
@@ -395,7 +517,7 @@ function sidebar() {
       })
       .join('') ||
     '<div class="hint">' + icon('mark') + '<p>选中正文，可高亮、评论或提问。</p></div>'
-  all('.pin').forEach((e) => e.remove())
+  const groups = new Map()
   records.forEach((m, i) => {
     let loc = JSON.parse(m.locator)
     bind('jump' + i, () => jump(loc))
@@ -406,12 +528,8 @@ function sidebar() {
       }
       bind('continue' + i, open)
       if (loc.fmt === book.view.fmt && loc.hash === book.view.hash && book.view.blocks[loc.block]) {
-        $('#block' + loc.block + ' .pins').insertAdjacentHTML(
-          'beforeend',
-          btn('pin' + i, m.title.replace(/\s+/g, ' '), 'pin', 'comment'),
-        )
-        $('#pin' + i).title = m.title
-        bind('pin' + i, open)
+        if (!groups.has(loc.block)) groups.set(loc.block, [])
+        groups.get(loc.block).push({ index: i, chat: m, locator: loc, open })
       }
     }
     bind('reply' + i, () => markEditor(null, m))
@@ -424,6 +542,7 @@ function sidebar() {
       paint()
     })
   })
+  renderQuestionPins(groups)
   $('#notes').innerHTML =
     btn('note', '写笔记', 'secondary', 'add') +
     book.notes
@@ -522,6 +641,7 @@ function toggleChapters(open = $('#chapterPane').hidden) {
   const pos = readingPosition()
   if (open) makeReaderRoom('chapters')
   $('#chapterPane').hidden = !open
+  syncAssistantWidth()
   if (pos) restorePosition(pos)
   $('#chapterToggle').setAttribute('aria-expanded', String(open))
   if (open) updateChapter()
@@ -641,7 +761,8 @@ async function read(id, fmt) {
     <article class="page" tabindex="0" aria-label="论文正文"></article></div>
     <aside hidden><div class="reader-pane-head"><b id="readerPaneTitle"></b>${glyph('closePane', 'close', '收起侧栏')}</div>
     <div data-pane="history" id="history"></div>
-    <div data-pane="translations"><div class="stack">${modelSelect('readerModel') + btn('full', '全文翻译', 'secondary', 'translate')}<small id="progress"></small>
+    <div data-pane="translations"><div class="stack">${modelSelect('readerModel') + btn('full', '全文翻译', 'secondary', 'translate')}
+    <div class="translation-status"><progress id="fullMeter" aria-label="全文翻译进度" hidden></progress><small id="progress" role="status"></small></div>
     <label id="displayOptions" hidden>译文显示${selectField('mode', '译文显示',
       [
         ['SIDE', '仅侧栏'],
@@ -732,29 +853,17 @@ async function read(id, fmt) {
   bind('ask', () => {
     if (!selection || selection.block !== selection.last)
       throw Error('问答限同一个段落或同一页内的选区')
+    getSelection().removeAllRanges()
     chat(null, [], 'CHAT', selection)
   })
   bind('translate', () => translate(selection, 'SELECTION'))
   bind('analyze', () => chat(null, [id], 'ANALYZE'))
   $('#mode').onchange = () => translations()
   bind('fullEntry', () => {
-    openPanel('translations')
-    if (!$('#full').disabled && fullPlan().length) $('#full').click()
+    if (data.fullState !== 'running') openPanel('translations')
+    return toggleFullTranslation()
   })
-  bind('full', async () => {
-    let button = $('#full'),
-      model = modelId('readerModel') ?? models.configs.find((m) => m.is_default)?.id ?? 0
-    button.disabled = true
-    try {
-      for (const i of fullPlan()) {
-        if (book !== data || !panel.isConnected) return
-        await translate(anchor(i), 'FULL_PAPER', model)
-      }
-    } finally {
-      button.disabled = false
-      if (panel.isConnected) fullPlan()
-    }
-  })
+  bind('full', toggleFullTranslation)
   bind('academic', () => showAcademic(id))
   sidebar()
   translations()
@@ -766,6 +875,8 @@ async function read(id, fmt) {
   else restorePosition(p)
   if (!panel.isConnected) return
   panel.onscroll = () => {
+    const questions = panel.querySelector('.question-list:popover-open')
+    if (questions?.dataset.scroll && questions.dataset.scroll !== scrollKey(panel)) questions.hidePopover()
     pdfReader?.update()
     updateChapter()
     clearTimeout(saveTimer)

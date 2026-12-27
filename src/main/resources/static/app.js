@@ -81,6 +81,7 @@ function page(html, active) {
   }
   pdfReader?.close()
   pdfReader = null
+  focusPassage(null)
   CSS.highlights?.clear()
   document.body.classList.toggle('in-reader', active === 'last')
   document.body.classList.toggle('signed', !!user)
@@ -235,6 +236,7 @@ async function signOut() {
   login()
 }
 function navigation() {
+  bindAssistantResize()
   $('#assistantToggle').innerHTML = icon('assistant') + '<span>研究助手</span>'
   $('#assistantToggle').title = '打开研究助手'
   bind('assistantToggle', toggleAssistant)
@@ -250,17 +252,21 @@ function navigation() {
   }
   matchMedia('(max-width: 850px)').addEventListener('change', syncSidebarButton)
   window.addEventListener('resize', () => {
-    if (main.dataset.page !== 'last') return
-    if (!$('#assistantPanel').hidden) makeReaderRoom('assistant')
-    else if (innerWidth < 1120 && !$('#chapterPane').hidden) closePanel()
+    $('.question-list:popover-open')?.hidePopover()
+    if (!$('#assistantPanel').hidden) {
+      makeReaderRoom('assistant')
+      syncAssistantWidth()
+    } else if (main.dataset.page === 'last' && innerWidth < 1120 && !$('#chapterPane').hidden) closePanel()
   })
   $('#collapse').innerHTML = icon('menu')
   bind('collapse', () => {
     document.body.classList.toggle(matchMedia('(max-width: 850px)').matches ? 'drawer' : 'compact')
     syncSidebarButton()
+    syncAssistantWidth()
   })
   document.addEventListener('keydown', (e) => {
     if (dialog.open || e.isComposing) return
+    if (e.key === 'Escape' && $('.question-list:popover-open')) return
     // Escape should dismiss an open picker before its containing panel.
     if (e.key === 'Escape' && CSS.supports('selector(:open)') && e.target.closest('select:open')) return
     if (e.key === 'Escape' && e.target.closest('.popup[open]')) {

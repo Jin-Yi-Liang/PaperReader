@@ -3,6 +3,8 @@ const paths = {
   minimize: 'M5 12h14',
   pinned: 'm8 3 8 0-1 6 3 4H6l3-4-1-6Zm4 10v8',
   stop: 'M6 6h12v12H6z',
+  pause: 'M8 5v14M16 5v14',
+  play: 'M7 4v16l12-8Z',
   recent: 'M3 12a9 9 0 1 0 3-6.7L3 8m0-5v5h5m4 0v5l3 2',
   library: 'M4 4v16M8 4v16m4-15 1 15m2-16 5 15',
   panel: 'M3 4h18v16H3ZM15 4v16',

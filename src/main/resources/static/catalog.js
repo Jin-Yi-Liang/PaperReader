@@ -598,7 +598,7 @@ function entry(i) {
     .join('   ·   ')
   return `<div class="paper-row">
     ${i.id ? `<input type="checkbox" class="pick" aria-label="选择 ${esc(i.title)}" value="${i.id}">` : '<span></span>'}
-    <div class="row-title" ${i.id ? 'draggable="true" data-drag-item="' + i.id + '"' : ''}>${icon('file')}<div>${btn('open' + key, (i.active === false ? '[已下架] ' : '') + i.title, 'title')}
+    <div class="row-title" title="${esc(i.title)}" ${i.id ? 'draggable="true" data-drag-item="' + i.id + '"' : ''}>${icon('file')}<div>${btn('open' + key, (i.active === false ? '[已下架] ' : '') + i.title, 'title')}
     <div class="origin">${esc(source)}</div></div></div>
     <span class="authors" title="${esc(i.authors)}">${esc(byline || '—')}</span>
     <div class="tags">${tags || '—'}</div>
