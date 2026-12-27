@@ -104,7 +104,51 @@ function pdfBar(count) {
   <div>${btn('translatePage', '翻译本页', 'subtle', 'translate') + btn('cropPage', '框选图表', 'subtle', 'crop') + glyph('pdfView', 'external', '浏览器查看原件')}</div>
   </div>`
 }
-async function embedPdf(panel, view, url, position) {
+async function pdfChapters(doc, view) {
+  const outline = await doc.getOutline().catch(() => null)
+  const chapters = []
+  async function collect(nodes, depth) {
+    for (const node of nodes || []) {
+      try {
+        const dest = typeof node.dest === 'string' ? await doc.getDestination(node.dest) : node.dest
+        if (Array.isArray(dest)) {
+          const block = Number.isInteger(dest[0]) ? dest[0] : await doc.getPageIndex(dest[0])
+          const y = dest[1]?.name === 'XYZ' ? dest[3] : ['FitH', 'FitBH'].includes(dest[1]?.name) ? dest[2] : null
+          let ratio = 0
+          if (Number.isFinite(y)) {
+            const page = await doc.getPage(block + 1)
+            const viewport = page.getViewport({ scale: 1 })
+            ratio = Math.max(0, Math.min(1, viewport.convertToViewportPoint(page.view[0], y)[1] / viewport.height))
+          }
+          const title = node.title?.trim()
+          if (title && view.blocks[block]) {
+            const offset = view.blocks[block].text.indexOf(title)
+            chapters.push({ block, ratio, depth, title, start: offset < 0 ? null : offset })
+          }
+        }
+      } catch {
+        // A broken destination does not prevent navigation to the other bookmarks.
+      }
+      await collect(node.items, depth + 1)
+    }
+  }
+  await collect(outline, 0)
+  if (chapters.length) return chapters.sort((a, b) => a.block - b.block || a.ratio - b.ratio)
+  return view.blocks.flatMap((b, block) => {
+    const lines = b.text.split(/\r?\n/)
+    let offset = 0
+    return lines.flatMap((raw, index) => {
+      const start = offset
+      offset += raw.length + 1
+      const title = raw.trim()
+      const match = title.match(/^(\d{1,2}(?:\.\d{1,2})*)\.?\s+(Introduction|Background|Related Work|Methods?|Methodology|Experiments?|Results|Discussion|Conclusions?|Limitations|Appendix|引言|相关工作|方法|实验|结果|讨论|结论)(?:\b|\s|$)/i)
+      if (!match || title.length > 100) return []
+      return [{ block, ratio: index / lines.length, depth: match[1].split('.').length - 1, title, start }]
+    })
+  })
+}
+
+async function embedPdf(panel, view, url, position, onChapters) {
   const root = '/webjars/pdfjs-dist/6.5.438/'
   const blocks = [...panel.querySelectorAll('.pdf-page')]
   const layouts = new Map(),
@@ -302,9 +346,15 @@ async function embedPdf(panel, view, url, position) {
     })
     resize.observe(panel)
     state.ready = true
+    pdfChapters(doc, view).then((chapters) => {
+      if (!disposed) onChapters(chapters)
+    }, () => {
+      if (!disposed) onChapters([])
+    })
   } catch (error) {
     if (disposed) return
     console.warn('PDF viewer unavailable', error.name)
+    onChapters([])
     $('.pdfbar').hidden = true
     panel.innerHTML = `<iframe class="native" title="PDF 原件" src="${url}#page=${(position?.block || 0) + 1}"></iframe>`
     notify('已切换到浏览器查看器，文字标注与位置续接暂不可用')

@@ -47,11 +47,16 @@ public class ImportDao {
     db.one("select id from paper where id=? and active for share", paper);
   }
 
+  public boolean inTrash(long uid, long paper) {
+    return !db.rows("select id from item where uid=? and paper=?"
+        + " and deleted_at > now() - interval 30 day and trash_closed_at is null", uid, paper).isEmpty();
+  }
+
   public void attach(long uid, long paper) {
     db.exec("insert into item(uid,paper) values(?,?) on duplicate key update id=id", uid, paper);
   }
 
   public Map<String, Object> item(long uid, long paper) {
-    return db.one("select id from item where uid=? and paper=? for share", uid, paper);
+    return db.one("select id from item where uid=? and library_paper=? for share", uid, paper);
   }
 }

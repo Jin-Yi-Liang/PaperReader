@@ -50,7 +50,8 @@ public record ScholarshipService(
     String title = (String) item.get("title");
     if (p == null) return Map.of("status", "私人文件不向外部服务发送标题");
     var forums = new ArrayList<Map<String, String>>();
-    List<String> errors = new ArrayList<>();
+    String crossrefStatus = "";
+    String openReviewStatus = "";
     try {
       var works =
           json.readTree(
@@ -73,7 +74,7 @@ public record ScholarshipService(
           break;
         }
     } catch (Exception e) {
-      errors.add("Crossref 暂不可用");
+      crossrefStatus = "Crossref 暂不可用";
     }
     try {
       String base = "https://api2.openreview.net/notes";
@@ -105,19 +106,23 @@ public record ScholarshipService(
                   return null;
                 });
           } catch (Exception e) {
-            if (errors.stream().noneMatch(x -> x.startsWith("OpenReview")))
-              errors.add("OpenReview 详情暂不可用，请查看公开论坛。");
+            openReviewStatus = "OpenReview 详情暂不可用，请查看公开论坛。";
           }
           if (forums.size() >= 3) break;
         }
     } catch (Exception e) {
-      errors.add("OpenReview 暂不可用");
+      openReviewStatus = "OpenReview 暂不可用";
     }
     return Map.of(
         "forums",
         forums,
         "status",
-        String.join(" · ", errors),
+        String.join(" · ", java.util.stream.Stream.of(crossrefStatus, openReviewStatus)
+            .filter(status -> !status.isEmpty()).toList()),
+        "crossrefStatus",
+        crossrefStatus,
+        "openReviewStatus",
+        openReviewStatus,
         "publications",
         dao.publications(p),
         "reviews",

@@ -27,6 +27,17 @@ public record ConversationService(
     return dao.list(uid);
   }
 
+  public record Preferences(String title, Boolean pinned, Boolean archived) {}
+
+  public void preferences(long uid, long id, Preferences change) {
+    String title = change.title == null ? null : valid(change.title, 80);
+    tx.atomic(() -> {
+      dao.lockConversation(uid, id);
+      dao.preferences(uid, id, title, change.pinned, change.archived);
+      return null;
+    });
+  }
+
   public Map<String, Object> history(long uid, long id) {
     return tx.atomic(
         () -> {
@@ -52,7 +63,8 @@ public record ConversationService(
       String goal,
       List<Long> items,
       boolean library,
-      Long model) {}
+      Long model,
+      String chapter) {}
 
   private String locator(long uid, Ask a) throws IOException {
     if (a.anchor == null) return null;
@@ -90,7 +102,9 @@ public record ConversationService(
                     "选区会话仅使用原绑定");
                 if (locator != null) {
                   var i = docs.item(uid, a.item);
-                  dao.bindSelection(c, a.item, (String) i.get("title"), locator);
+                  String chapter = a.chapter == null || a.chapter.isBlank()
+                      ? null : Materials.clip(a.chapter.strip(), 160);
+                  dao.bindSelection(c, a.item, (String) i.get("title"), locator, chapter);
                 }
                 var ref = dao.selection(c);
                 require(ref.get("item") != null, "原文已删除");

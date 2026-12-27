@@ -12,12 +12,12 @@ import sspu.jyl.paperreader.service.identity.AccountService;
 @Service
 public record LibraryService(
     LibraryDao dao, Transactions tx, AccountDao accountDao, AccountService accounts) {
-  public Map<String, Object> list(long uid, String query, boolean discover, Set<Long> tags) {
+  public Map<String, Object> list(long uid, String query, boolean discover, Set<Long> tags, boolean allTags) {
     String term = query.strip().toLowerCase(Locale.ROOT);
     require(term.length() <= 500, "搜索内容过长");
     return Map.of(
         "items",
-        dao.catalog(uid, term, discover, tags, accounts.isAdmin(uid)),
+        dao.catalog(uid, term, discover, tags, allTags, accounts.isAdmin(uid)),
         "folders",
         dao.folders(uid),
         "tags",
@@ -48,7 +48,7 @@ public record LibraryService(
             } else if (c.remove) dao.unlink(uid, c.id, c.item, folder);
             else dao.link(uid, c.id, c.item, folder);
           } else if (c.remove) {
-            if (folder) dao.detachChildren(uid, c.id);
+            if (folder) dao.liftFolder(uid, c.id, (Long) dao.parent(uid, c.id).get("parent"));
             dao.deleteCategory(uid, c.id, folder);
           } else {
             String name = valid(c.name, 150);
@@ -75,16 +75,94 @@ public record LibraryService(
   }
 
   public void remove(long uid, long id) {
-    tx.atomic(
-        () -> {
-          Long personal = (Long) dao.lockItem(uid, id).get("personal");
-          invalidate(id, true);
-          dao.deleteItem(id, uid);
-          if (personal != null) {
-            dao.queuePrivate(uid, personal);
-            dao.deletePrivate(personal, uid);
-          }
-          return null;
-        });
+    batch(uid, new Batch(Set.of(id), null, true));
+  }
+
+  public record Batch(Set<Long> items, Long folder, boolean trash) {}
+
+  public void batch(long uid, Batch request) {
+    require(request.items != null && !request.items.isEmpty() && request.items.size() <= 500
+        && request.items.stream().allMatch(Objects::nonNull), "请选择 1 至 500 篇文献");
+    require(request.trash != (request.folder != null), "请选择归档位置或移入最近删除");
+    tx.atomic(() -> {
+      accountDao.lock(uid);
+      if (request.folder != null) dao.requireCategory(request.folder, uid, true);
+      for (long id : new TreeSet<>(request.items)) {
+        dao.requireItem(id, uid);
+        if (request.trash) moveToTrash(uid, id);
+        else dao.link(uid, request.folder, id, true);
+      }
+      return null;
+    });
+  }
+
+  private void moveToTrash(long uid, long id) {
+    if (dao.moveToTrash(uid, id)) invalidate(id, true);
+  }
+
+  public List<Map<String, Object>> trash(long uid) {
+    return dao.recentTrash(uid);
+  }
+
+  public record TrashChange(Long item, boolean restore) {}
+
+  public void trash(long uid, TrashChange request) {
+    tx.atomic(() -> {
+      accountDao.lock(uid);
+      if (request.restore) {
+        require(request.item != null && dao.restore(uid, request.item), "文献已无法恢复");
+      } else dao.closeTrash(uid, request.item);
+      return null;
+    });
+  }
+
+  private record FolderBranch(List<Long> folders, Set<Long> items, long shared) {}
+
+  private FolderBranch branch(long uid, long folder) {
+    dao.requireCategory(folder, uid, true);
+    var children = new HashMap<Long, List<Long>>();
+    for (var row : dao.folders(uid)) {
+      Long parent = (Long) row.get("parent");
+      if (parent != null) children.computeIfAbsent(parent, k -> new ArrayList<>()).add(num(row, "id"));
+    }
+    var branch = new ArrayList<Long>();
+    branch.add(folder);
+    for (int i = 0; i < branch.size(); i++)
+      branch.addAll(children.getOrDefault(branch.get(i), List.of()));
+    var inside = new HashSet<>(branch);
+    var items = new TreeSet<Long>();
+    var outside = new HashSet<Long>();
+    for (var link : dao.folderLinks(uid)) {
+      long id = num(link, "item");
+      if (inside.contains(num(link, "folder"))) items.add(id);
+      else outside.add(id);
+    }
+    return new FolderBranch(branch, items, items.stream().filter(outside::contains).count());
+  }
+
+  public Map<String, Object> folderImpact(long uid, long folder) {
+    return tx.atomic(() -> {
+      accountDao.lock(uid);
+      var branch = branch(uid, folder);
+      return Map.of("folders", branch.folders.size(), "items", branch.items.size(), "shared", branch.shared);
+    });
+  }
+
+  public record FolderRemoval(boolean tree) {}
+
+  public void removeFolder(long uid, long folder, FolderRemoval request) {
+    if (!request.tree) {
+      change(uid, new Category("folder", folder, null, null, null, true));
+      return;
+    }
+    tx.atomic(() -> {
+      accountDao.lock(uid);
+      var branch = branch(uid, folder);
+      for (long item : branch.items) moveToTrash(uid, item);
+      var reversed = new ArrayList<>(branch.folders);
+      Collections.reverse(reversed);
+      for (long id : reversed) dao.deleteCategory(uid, id, true);
+      return null;
+    });
   }
 }

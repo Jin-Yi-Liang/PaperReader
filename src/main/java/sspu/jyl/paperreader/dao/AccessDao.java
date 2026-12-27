@@ -77,7 +77,7 @@ public class AccessDao {
       """
       select g.item,g.fmt,g.hash,g.revoked,coalesce(a.hash,f.hash) actual
       from task_resource g
-      left join item i on i.id=g.item and i.uid=?
+      left join item i on i.id=g.item and i.uid=? and i.deleted_at is null
       left join paper p on p.id=i.paper and p.active
       left join asset a on a.paper=p.id and a.fmt=g.fmt
       left join personal f on f.id=i.personal and f.uid=i.uid and g.fmt='PDF'

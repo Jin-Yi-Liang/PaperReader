@@ -6,19 +6,19 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>PaperReader · 论文阅读室</title>
     <link rel="stylesheet" href="/webjars/katex/0.16.47/dist/katex.min.css" />
-    <link rel="stylesheet" href="/app.css?v=folder-hover-1" />
+    <link rel="stylesheet" href="/app.css?v=workspace-6" />
     <script defer src="/webjars/katex/0.16.47/dist/katex.min.js"></script>
     <script defer src="/webjars/markdown-it/15.0.3/dist/browser/markdown-it.umd.min.js"></script>
     <script defer src="/math.js"></script>
     <link rel="icon" href="/brand.svg" />
-    <script defer src="/icons.js"></script>
-    <script defer src="/app.js"></script>
+    <script defer src="/icons.js?v=workspace-4"></script>
+    <script defer src="/app.js?v=workspace-6"></script>
     <script defer src="/arc.js"></script>
-    <script defer src="/catalog.js?v=folder-hover-1"></script>
-    <script defer src="/pdf.js"></script>
-    <script defer src="/reader.js"></script>
-    <script defer src="/conversation.js"></script>
-    <script defer src="/account.js"></script>
+    <script defer src="/catalog.js?v=workspace-6"></script>
+    <script defer src="/pdf.js?v=workspace-4"></script>
+    <script defer src="/reader.js?v=workspace-6"></script>
+    <script defer src="/conversation.js?v=workspace-6"></script>
+    <script defer src="/account.js?v=workspace-6"></script>
   </head>
   <body>
     <header>
@@ -78,9 +78,8 @@
       </div>
     </div>
     <main></main>
-    <svg id="connector" aria-hidden="true">
-      <line stroke="#6155cf" stroke-width="1.5" stroke-dasharray="4 5" />
-    </svg>
+    <section id="assistantPanel" aria-label="研究助手" hidden></section>
+    <button id="assistantToggle" type="button" aria-label="打开研究助手" aria-controls="assistantPanel" aria-expanded="false" hidden></button>
     <dialog>
       <div class="modal-head">
         <b></b>

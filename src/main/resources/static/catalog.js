@@ -11,18 +11,19 @@ const names = () =>
     return [f.id, parts.join(' / ')]
   })
 function categories(id, type) {
-  let html = ''
   const folder = type === 'folder'
-  let rows = type === 'folder' ? names() : lib.tags.map((x) => [x.id, x.name])
-  html +=
-    `<div class="row between"><h3>${type === 'folder' ? '文件夹' : '标签'}</h3>${btn(type + 'new', '新建', 'subtle', 'add')}</div>` +
-    rows
-      .map(
-        ([k, n]) =>
-          `<div class="row entry"><label class="grow">${id ? `<input type="checkbox" data-link="${type}" value="${k}" ${lib[type + 'sOf'].some((r) => r.item === id && r[type] === k) ? 'checked' : ''}>` : ''}${esc(n)}</label>${glyph(type + k, 'edit', '编辑') + glyph('remove' + type + k, 'bin', '删除')}</div>`,
-      )
-      .join('')
-  show('<div id="edit"></div>' + html, folder ? (id ? '整理到文件夹' : '管理文件夹') : '添加标签')
+  const rows = folder ? names() : lib.tags.map((x) => [x.id, x.name])
+  const linked = new Set(lib[type + 'sOf'].filter((r) => r.item === id).map((r) => r[type]))
+  const html = rows.map(([key, name]) =>
+    `<div class="entry category-row">
+      <label><input type="checkbox" data-link="${type}" value="${key}" ${linked.has(key) ? 'checked' : ''}>
+        <span title="${esc(name)}">${esc(name)}</span></label>
+      ${folder ? '' : glyph('tag' + key, 'edit', '编辑 ' + name) + glyph('removetag' + key, 'bin', '删除 ' + name)}
+    </div>`
+  ).join('')
+  show(`<div class="row between category-head"><small>勾选后自动保存</small>
+    ${btn(type + 'new', folder ? '新建文件夹' : '新建标签', 'subtle', 'add')}</div>
+    <div id="edit"></div>${html}`, folder ? '整理到文件夹' : '添加标签')
   async function change(data) {
     await api('category', data)
     lib = await api('library')
@@ -30,16 +31,13 @@ function categories(id, type) {
     renderFilters()
     renderItems()
   }
-  const entries = folder ? lib.folders : [...lib.tags, { id: null, name: '' }]
-  if (folder) bind('foldernew', () => createFolder())
+  const entries = folder ? [] : [...lib.tags, { id: null, name: '' }]
+  if (folder) bind('foldernew', () => createFolder(null, () => categories(id, type)))
   for (const r of entries) {
     bind(type + (r.id || 'new'), () => {
       $('#edit').innerHTML =
         '<div class="row inset">' +
         field('name', '名称') +
-        (type === 'folder'
-          ? '<select id="parent">' + options([['', '根目录'], ...names()], r.parent) + '</select>'
-          : '') +
         btn('save', '保存', 'primary') +
         '</div>'
       $('#name').value = r.name
@@ -48,20 +46,14 @@ function categories(id, type) {
         change({
           type,
           id: r.id,
-          item: !folder && !r.id ? id : null,
+          item: !r.id ? id : null,
           name: val('name'),
-          parent: Number($('#parent')?.value) || null,
         }),
       )
     })
     bind(
       'remove' + type + r.id,
-      () =>
-        confirm(
-          folder
-            ? '删除此文件夹？子文件夹将移至根目录。'
-            : '删除此标签？所有关联文献都将移除此标签。',
-        ) && change({ type, id: r.id, remove: true }),
+      () => confirm('删除此标签？所有关联文献都将移除此标签。') && change({ type, id: r.id, remove: true }),
     )
   }
   all('[data-link]').forEach(
@@ -70,7 +62,7 @@ function categories(id, type) {
         change({ item: id, type: e.dataset.link, id: +e.value, remove: !e.checked })),
   )
 }
-function createFolder(parent = null) {
+function createFolder(parent = null, onCreated) {
   show(
     `<form id="createFolder" class="stack">
     <label>文件夹名称${field('folderName', '输入文件夹名称')}</label>
@@ -92,7 +84,10 @@ function createFolder(parent = null) {
       lib = await api('library')
       const parents = new Map(lib.folders.map((f) => [f.id, f.parent]))
       for (let id = parent; id; id = parents.get(id)) collapsedFolders.delete(id)
-      if (submit.isConnected) dialog.close()
+      if (submit.isConnected) {
+        if (onCreated) onCreated()
+        else dialog.close()
+      }
       renderFolderNav()
     } finally {
       submit.disabled = false
@@ -175,45 +170,66 @@ let searchTimer,
   discover = false
 // Zero is a virtual view. Positive IDs are user folders, null opens all saved items from settings.
 const RECENT = 0
+const TRASH = -1
+const sortOptions = [
+  ['opened', '最近阅读'], ['openedAsc', '最早阅读'],
+  ['new', '最新添加'], ['old', '最早添加'],
+  ['title', '标题正序'], ['titleDesc', '标题倒序'],
+]
+let allTagMatches = false
 let currentFolder = RECENT
+function bindSortMenu() {
+  const sortMenu = $('#sortMenu')
+  const sortButtons = all('#sortMenu button')
+  function selectSort(button) {
+    $('#sortLabel').textContent = button.textContent
+    sortMenu.querySelector('summary').setAttribute('aria-label', '排序，' + button.textContent)
+    for (const option of sortButtons) option.setAttribute('aria-pressed', String(option === button))
+  }
+  selectSort(sortButtons[0])
+  for (const button of sortButtons) {
+    button.onclick = () => {
+      if (button.getAttribute('aria-pressed') !== 'true') {
+        selectSort(button)
+        renderItems()
+      }
+      sortMenu.open = false
+      sortMenu.querySelector('summary').focus()
+    }
+  }
+}
+
 async function library(folder = currentFolder) {
   currentFolder = folder
   discover = false
   lib = await api('library')
   page(
-    `<div class="catalog"><div class="toolbar catalog-toolbar"><div>
-     <div class="row"><h1 id="catalogTitle" hidden></h1><small id="count" aria-live="polite"></small></div></div>
-     <div class="row">
-     ${glyph('toggleLibrarySearch', 'search', '搜索文献')}
+    `<div class="catalog"><div class="catalog-toolbar">
+     <div class="catalog-heading"><h1 id="catalogTitle" hidden></h1><small id="count" aria-live="polite"></small></div>
+     <div class="catalog-controls" ${folder === TRASH ? 'hidden' : ''}>
+     ${glyph('toggleLibrarySearch', 'search', '搜索文献（快捷键 /）')}
      <details id="filterMenu" class="popup">
-       <summary class="secondary" style="display:flex;width:auto;padding:0 10px;gap:5px" aria-label="筛选">${icon('settings')}<span id="filterLabel">筛选</span></summary>
+       <summary class="secondary" aria-label="筛选">${icon('settings')}<span id="filterLabel">筛选</span></summary>
        <div id="libraryFilters" aria-label="按标签筛选"></div></details>
-     <details id="libraryMore" class="popup">
-       <summary class="secondary" title="更多选项" aria-label="更多选项">${icon('more')}</summary>
-       <div style="min-width:164px">
-       ${btn('manageFolders', '管理文件夹', 'subtle', 'folder')}
-       ${btn('discover', '发现文献', 'subtle', 'compass')}
-       <label class="sort" style="padding-inline:6px">${icon('sort')}<select id="sortOrder" aria-label="排序">${options(
-         [
-           ['opened', '最近阅读'],
-           ['new', '最新添加'],
-           ['title', '标题顺序'],
-         ],
-       )}</select></label>
-       <div class="row">
-       ${btn('list', '列表', 'subtle', 'list') + btn('grid', '卡片', 'subtle', 'grid')}
-       </div>
-       </div></details>
-       ${btn('bring', '导入文献', 'primary', 'add')}</div>
-     <div id="catalogSearchBar" role="search" aria-label="搜索文献" hidden><div class="search">${icon('search')}${field('search', '搜索论文、作者、编号或期刊', 'search')}<kbd>/</kbd></div></div></div>
+     ${btn('discover', '发现文献', 'secondary', 'compass')}
+     <details id="sortMenu" class="popup">
+       <summary class="secondary" title="排序">${icon('sort')}<span id="sortLabel"></span>${icon('next')}</summary>
+       <div><div class="segment" role="group" aria-label="排序方式">
+         ${sortOptions.map(([value, label]) =>
+           `<button type="button" class="subtle" value="${value}">${label}</button>`
+         ).join('')}
+       </div></div>
+     </details>
+     <details id="displayMenu" class="popup"><summary class="secondary">${icon('list')}<span>显示</span></summary>
+       <div><div class="segment" role="group" aria-label="显示方式">
+       ${btn('list', '条目', 'subtle', 'list') + btn('grid', '卡片', 'subtle', 'grid')}</div></div>
+     </details>
+     ${btn('bring', '导入文献', 'primary', 'add')}</div>
+     <div id="catalogSearchBar" role="search" aria-label="搜索文献" hidden><div class="search">${icon('search')}${field('search', '搜索论文、作者、编号或期刊', 'search')}</div></div></div>
      <section>
      <div id="batch" hidden></div><div id="items"></div></section></div>`,
     'library',
   )
-  bind('manageFolders', () => {
-    $('#libraryMore').open = false
-    categories(null, 'folder')
-  })
   bind('bring', importDialog)
   const searchBar = $('#catalogSearchBar')
   function setSearch(showSearch) {
@@ -234,7 +250,7 @@ async function library(folder = currentFolder) {
       $('#toggleLibrarySearch').focus()
     }
   }
-  for (const id of ['filterMenu', 'libraryMore']) {
+  for (const id of ['filterMenu', 'sortMenu', 'displayMenu']) {
     const menu = $('#' + id)
     if (!menu) continue
     const panel = menu.querySelector(':scope > div')
@@ -252,29 +268,31 @@ async function library(folder = currentFolder) {
     discover = !discover
     $('#discover').classList.toggle('active', discover)
     $('#discover span').textContent = discover ? '返回我的文献' : '发现文献'
+    $('#discover').setAttribute('aria-label', $('#discover span').textContent)
+    $('#discover').title = $('#discover span').textContent
     if (discover) all('#libraryFilters input').forEach((e) => (e.checked = false))
     $('#filterMenu').hidden = discover
-    $('#libraryMore').open = false
     renderFilters()
     renderItems()
   })
-  $('#sortOrder').onchange = () => {
-    $('#libraryMore').open = false
-    renderItems()
-  }
+  bindSortMenu()
   for (const mode of ['list', 'grid'])
     bind(mode, () => {
       view(mode)
-      $('#libraryMore').open = false
+      $('#displayMenu').open = false
     })
   function view(mode) {
     $('#items').classList.toggle('cards', mode === 'grid')
-    for (const key of ['list', 'grid']) $('#' + key).classList.toggle('active', mode === key)
+    for (const key of ['list', 'grid']) {
+      $('#' + key).classList.toggle('active', mode === key)
+      $('#' + key).setAttribute('aria-pressed', String(mode === key))
+    }
     localStorage.setItem('layout', mode)
   }
-  view(localStorage.getItem('layout') === 'grid' ? 'grid' : 'list')
+  $('#discover').title = '发现文献'
+  if (folder !== TRASH) view(localStorage.getItem('layout') === 'grid' ? 'grid' : 'list')
   renderFilters()
-  renderItems()
+  await renderItems()
 }
 const folderSegmenter =
   typeof Intl.Segmenter === 'function'
@@ -298,36 +316,44 @@ function folderTree(rows) {
   const paths = new Map(rows)
   function link(id, label) {
     const active = !discover && main.dataset.page === 'library' && id === currentFolder
-    const mark = id === RECENT ? icon('recent') : esc(folderMark(label))
-    return `<button class="nav-link ${active ? 'active' : ''}" data-folder="${id}" title="${esc(paths.get(id))}" aria-label="${esc(paths.get(id))}">
+    const mark = id === RECENT ? icon('recent') : id === TRASH ? icon('bin') : esc(folderMark(label))
+    return `<button class="nav-link ${active ? 'active' : ''}" data-folder="${id}" ${id > 0 ? 'draggable="true"' : ''} title="${esc(paths.get(id))}" aria-label="${esc(paths.get(id))}">
       <span aria-hidden="true" class="folder-mark ${id === RECENT ? '' : 'folder-initials'}">${mark}</span><span class="folder-label">${esc(label)}</span></button>`
   }
-  function branch(parent) {
+  function branch(parent, depth = 0) {
     return (children.get(parent) || [])
       .map(({ id, name }) => {
         const open = !collapsedFolders.has(id)
         const toggle = children.has(id)
           ? `<button class="tree-toggle" aria-expanded="${open}" aria-controls="children${id}" aria-label="${open ? '收起' : '展开'} ${esc(name)}">${icon('next')}</button>`
           : ''
-        return `<div class="tree-node"><div class="tree-row">${toggle}${link(id, name)}
-          <button type="button" class="icon child-folder-add" data-new-child="${id}" title="新建子文件夹" aria-label="在 ${esc(name)} 下新建子文件夹">${icon('add')}</button></div>
-        ${toggle ? `<div class="tree-children" id="children${id}" ${open ? '' : 'hidden'}>${branch(id)}</div>` : ''}</div>`
+        return `<div class="tree-node"><div class="tree-row" style="--depth:${Math.min(depth, 4)}">${toggle}${link(id, name)}
+          <div class="folder-actions"><button type="button" class="icon child-folder-add" data-new-child="${id}" title="新建子文件夹" aria-label="在 ${esc(name)} 下新建子文件夹">${icon('add')}</button>
+          ${glyph('renameFolder' + id, 'edit', '重命名 ' + name)}
+          ${glyph('deleteFolder' + id, 'bin', '删除 ' + name)}</div></div>
+        ${toggle ? `<div class="tree-children" id="children${id}" ${open ? '' : 'hidden'}>${branch(id, depth + 1)}</div>` : ''}</div>`
       })
       .join('')
   }
   return (
     link(RECENT, '最近阅读') +
     `<div class="folder-head"><span>文件夹</span>${glyph('newFolder', 'add', '新建文件夹')}</div>` +
-    branch(RECENT)
+    branch(RECENT) + link(TRASH, '最近删除')
   )
 }
 function renderFolderNav() {
   if (!lib) return
   const nav = $('#workspace')
-  const rows = [[RECENT, '最近阅读'], ...names()]
+  const rows = [[RECENT, '最近阅读'], ...names(), [TRASH, '最近删除']]
   if (currentFolder !== null && !rows.some(([id]) => id === currentFolder)) currentFolder = RECENT
+  const scrollTop = nav.scrollTop
   nav.innerHTML = folderTree(rows)
+  nav.scrollTop = scrollTop
   bind('newFolder', () => createFolder())
+  for (const folder of lib.folders) {
+    bind('renameFolder' + folder.id, () => renameFolder(folder))
+    bind('deleteFolder' + folder.id, () => removeFolder(folder))
+  }
   nav.querySelectorAll('[data-new-child]').forEach((button) => {
     button.onclick = () => createFolder(Number(button.dataset.newChild))
   })
@@ -350,32 +376,139 @@ function renderFolderNav() {
     const id = Number(button.dataset.folder)
     button.setAttribute('aria-current', button.classList.contains('active') ? 'true' : 'false')
     button.onclick = async () => {
+      const previous = currentFolder
       currentFolder = id
       document.body.classList.remove('drawer')
       syncSidebarButton()
-      if (discover || main.dataset.page !== 'library') await library()
+      if (discover || main.dataset.page !== 'library' || id === TRASH || previous === TRASH) await library(id)
       else {
         renderFolderNav()
-        document.querySelector(`[data-folder="${id}"]`).focus()
+        document.querySelector(`[data-folder="${id}"]`)?.focus()
         renderItems()
       }
     }
+    if (id > 0) folderDropTarget(button, id)
   })
   const heading = $('#catalogTitle')
   if (heading) {
     heading.textContent = discover
       ? '共享文献'
       : rows.find(([id]) => id === currentFolder)?.[1] || '文献库'
+    heading.title = heading.textContent
     heading.hidden = !heading.textContent
   }
 }
+async function refreshLibrary() {
+  lib = await api('library')
+  syncMaterials()
+  renderFilters()
+  await renderItems()
+}
+
+function renameFolder(folder) {
+  show(`<form id="renameFolderForm" class="stack"><label>文件夹名称
+    <input id="renameFolderName" value="${esc(folder.name)}" maxlength="150" required></label>
+    <label>上级文件夹${selectField('renameFolderParent', '上级文件夹',
+      [['', '根目录'], ...names().filter(([id]) => id !== folder.id)], folder.parent ?? '')}</label>
+    <div class="actions"><button class="primary">保存</button></div></form>`, '编辑文件夹')
+  $('#renameFolderForm').onsubmit = async (event) => {
+    event.preventDefault()
+    await api('category', { type: 'folder', id: folder.id, name: val('renameFolderName'), parent: Number(val('renameFolderParent')) || null })
+    dialog.close()
+    await refreshLibrary()
+  }
+}
+
+async function removeFolder(folder) {
+  const impact = await api(`category/folders/${folder.id}/impact`)
+  show(`<p>「${esc(folder.name)}」含 ${impact.folders - 1} 个子文件夹、${impact.items} 篇文献。</p>
+    <p>仅移除这一层会保留文献，并将子文件夹提升一级。删除整个子树会把其中的文献移到最近删除，可在 30 天内恢复文献。${impact.shared ? ' 有 ' + impact.shared + ' 篇文献还属于其他文件夹，删除整个子树也会把这些文献移入最近删除。' : ''}</p>
+    <div class="actions">${btn('liftFolder', '仅移除这一层', 'secondary')}
+      ${btn('deleteFolderTree', '删除整个子树', 'danger')}</div>`, '删除文件夹')
+  async function remove(tree) {
+    await api(`category/folders/${folder.id}/remove`, { tree })
+    collapsedFolders.delete(folder.id)
+    dialog.close()
+    await refreshLibrary()
+  }
+  bind('liftFolder', () => remove(false))
+  bind('deleteFolderTree', () => remove(true))
+}
+
+const folderDragType = 'application/x-paperreader-folder'
+const itemDragType = 'application/x-paperreader-items'
+function folderDropTarget(button, id) {
+  button.ondragstart = (event) => {
+    event.dataTransfer.setData(folderDragType, String(id))
+    event.dataTransfer.effectAllowed = 'move'
+  }
+  button.ondragover = (event) => {
+    const types = [...event.dataTransfer.types]
+    if (!types.includes(folderDragType) && !types.includes(itemDragType)) return
+    event.preventDefault()
+    event.dataTransfer.dropEffect = types.includes(folderDragType) ? 'move' : 'copy'
+    button.classList.add('drop-target')
+  }
+  button.ondragleave = () => button.classList.remove('drop-target')
+  button.ondrop = async (event) => {
+    event.preventDefault()
+    button.classList.remove('drop-target')
+    const moving = Number(event.dataTransfer.getData(folderDragType))
+    const picked = event.dataTransfer.getData(itemDragType)
+    if (moving && moving !== id) {
+      const folder = lib.folders.find((f) => f.id === moving)
+      if (!folder) return
+      await api('category', { type: 'folder', id: moving, name: folder.name, parent: id })
+      collapsedFolders.delete(id)
+      await refreshLibrary()
+    } else if (picked) {
+      await api('items/batch', { items: picked.split(',').map(Number), folder: id })
+      await refreshLibrary()
+      notify('已放入文件夹')
+    }
+  }
+}
+
+async function renderTrash(target, seq) {
+  const rows = await api('items/trash')
+  if (seq !== searchSequence || !target.isConnected) return
+  $('#count').textContent = rows.length + ' 篇'
+  $('#batch').hidden = true
+  target.innerHTML = `<div class="trash-list"><div class="row between"><p>文献可在移入后的 30 天内恢复。</p>
+    ${rows.length ? btn('emptyTrash', '清空最近删除', 'danger', 'bin') : ''}</div>
+    ${rows.map((row) => `<div class="trash-row"><div><strong>${esc(row.title)}</strong>
+      <small>移入日期 ${esc(row.deleted_at?.slice(0, 10))}</small></div>
+      ${btn('restoreItem' + row.id, '恢复', 'secondary')}
+      ${glyph('forgetItem' + row.id, 'bin', '从最近删除中移除 ' + row.title)}</div>`).join('')
+      || '<p class="empty">最近删除为空</p>'}</div>`
+  async function change(item, restore) {
+    await api('items/trash', { item, restore })
+    await refreshLibrary()
+    notify(restore ? '已恢复到文献库' : '已从最近删除中移除')
+  }
+  function confirmRemoval(item) {
+    show(`<p>${item ? '此文献' : '列表中的所有文献'}将无法从最近删除中恢复。</p>
+      <div class="actions">${btn('confirmTrash', '确认', 'danger')}</div>`, '从最近删除中移除')
+    bind('confirmTrash', async () => {
+      await change(item, false)
+      dialog.close()
+    })
+  }
+  bind('emptyTrash', () => confirmRemoval(null))
+  for (const row of rows) {
+    bind('restoreItem' + row.id, () => change(row.id, true))
+    bind('forgetItem' + row.id, () => confirmRemoval(row.id))
+  }
+}
+
 function renderFilters() {
   const pane = $('#libraryFilters')
   if (!pane) return
   renderFolderNav()
   const selected = selectedTags()
   pane.innerHTML = `<div class="row between"><small>标签</small>${btn('resetFilters', '清除筛选', 'link')}</div>
-    ${lib.tags.map((t) => `<label><input type="checkbox" value="${t.id}" ${selected.includes(t.id) ? 'checked' : ''}>${esc(t.name)}</label>`).join('') || '<small>在论文的「…」菜单中添加标签</small>'}`
+    <div class="segment" role="group" aria-label="标签匹配方式">${btn('tagAny', '任一', 'subtle')}${btn('tagAll', '全部', 'subtle')}</div>
+    ${lib.tags.map((t) => `<label><input type="checkbox" value="${t.id}" ${selected.includes(t.id) ? 'checked' : ''}><span title="${esc(t.name)}">${esc(t.name)}</span></label>`).join('') || '<small>在论文的「…」菜单中添加标签</small>'}`
   function refreshFilterBadge() {
     const count = selectedTags().length
     $('#resetFilters').hidden = !count
@@ -389,6 +522,14 @@ function renderFilters() {
     all('#libraryFilters input').forEach((e) => (e.checked = false))
     pane.onchange()
   })
+  function matchAll(all) {
+    allTagMatches = all
+    $('#tagAny').setAttribute('aria-pressed', String(!all))
+    $('#tagAll').setAttribute('aria-pressed', String(all))
+  }
+  bind('tagAny', () => { matchAll(false); renderItems() })
+  bind('tagAll', () => { matchAll(true); renderItems() })
+  matchAll(allTagMatches)
   refreshFilterBadge()
 }
 function selectedTags() {
@@ -398,13 +539,43 @@ function batch() {
   const picked = all('.pick:checked').map((e) => +e.value)
   $('#batch').hidden = !picked.length
   $('#batch').innerHTML =
-    `<b>已选 ${picked.length} 篇</b>${btn('compare', picked.length > 1 ? '对比分析' : '分析论文', 'link', 'chat') + btn('recommend', '推荐下一篇', 'link') + glyph('unselect', 'close', '取消选择')}`
+    `<b>已选 ${picked.length} 篇</b>${btn('filePicked', '放入文件夹', 'link', 'folder') + btn('trashPicked', '移到最近删除', 'link', 'bin') + btn('compare', picked.length > 1 ? '对比分析' : '分析论文', 'link', 'chat') + btn('recommend', '推荐下一篇', 'link') + glyph('unselect', 'close', '取消选择')}`
   bind('unselect', () => {
     all('.pick').forEach((e) => (e.checked = false))
     batch()
   })
+  bind('filePicked', () => {
+    const folders = names()
+    show(folders.length ? `<label>目标文件夹${selectField('batchFolder', '目标文件夹', folders)}</label>
+      <div class="actions">${btn('confirmFolderBatch', '放入文件夹', 'primary')}</div>`
+      : `<p>先新建一个文件夹。</p><div class="actions">${btn('createBatchFolder', '新建文件夹', 'primary')}</div>`, '整理 ' + picked.length + ' 篇文献')
+    bind('createBatchFolder', () => createFolder(null, () => $('#filePicked').click()))
+    bind('confirmFolderBatch', async () => {
+      await api('items/batch', { items: picked, folder: Number(val('batchFolder')) })
+      dialog.close()
+      await refreshLibrary()
+    })
+  })
+  bind('trashPicked', () => confirmTrashItems(picked))
   bind('compare', () => chat(null, picked, 'ANALYZE'))
   bind('recommend', () => chat(null, picked, 'RECOMMEND'))
+}
+function confirmTrashItems(items) {
+  show(`<p>将 ${items.length} 篇文献移到最近删除？30 天内可以恢复。</p>
+    <div class="actions">${btn('confirmMoveTrash', '移到最近删除', 'danger')}</div>`, '移到最近删除')
+  bind('confirmMoveTrash', async (event) => {
+    const action = event.currentTarget
+    action.disabled = true
+    try {
+      await api('items/batch', { items, trash: true })
+      if (items.includes(lastItem)) lastItem = null
+      dialog.close()
+      await refreshLibrary()
+      notify('已移到最近删除')
+    } finally {
+      action.disabled = false
+    }
+  })
 }
 const rowKey = (i) => i.id || 'paper' + i.paper
 function entry(i) {
@@ -417,7 +588,7 @@ function entry(i) {
     (i.id
       ? btn('tags' + key, '添加标签', 'subtle', 'tag') +
         btn('sort' + key, '整理到文件夹', 'subtle', 'folder') +
-        btn('drop' + key, '移出文献库', 'danger', 'bin')
+        btn('drop' + key, '移到最近删除', 'danger', 'bin')
       : '') + (i.paper && user.admin ? btn('admin' + key, '管理资源', 'subtle', 'settings') : '')
   const authors = (i.authors || '').split(' · ')
   const byline =
@@ -426,8 +597,8 @@ function entry(i) {
     .filter(Boolean)
     .join('   ·   ')
   return `<div class="paper-row">
-    ${i.id ? `<input type="checkbox" class="pick" aria-label="选择 ${esc(i.title)}" value="${i.id}" ${i.active === false ? 'disabled' : ''}>` : '<span></span>'}
-    <div class="row-title">${icon('file')}<div>${btn('open' + key, (i.active === false ? '[已下架] ' : '') + i.title, 'title')}
+    ${i.id ? `<input type="checkbox" class="pick" aria-label="选择 ${esc(i.title)}" value="${i.id}">` : '<span></span>'}
+    <div class="row-title" ${i.id ? 'draggable="true" data-drag-item="' + i.id + '"' : ''}>${icon('file')}<div>${btn('open' + key, (i.active === false ? '[已下架] ' : '') + i.title, 'title')}
     <div class="origin">${esc(source)}</div></div></div>
     <span class="authors" title="${esc(i.authors)}">${esc(byline || '—')}</span>
     <div class="tags">${tags || '—'}</div>
@@ -441,7 +612,8 @@ async function renderItems(refresh = false) {
     query = val('search'),
     folder = discover ? null : currentFolder,
     tags = selectedTags()
-  const params = new URLSearchParams({ query, discover })
+  if (folder === TRASH) return renderTrash(target, seq)
+  const params = new URLSearchParams({ query, discover, allTags: allTagMatches })
   for (const tag of tags) params.append('tag', tag)
   const result = refresh || tags.length || query || discover ? await api('library?' + params) : lib
   if (seq !== searchSequence || !target.isConnected) return
@@ -452,14 +624,14 @@ async function renderItems(refresh = false) {
     if (folder && !lib.foldersOf.some((x) => x.item === i.id && x.folder === folder)) return false
     return true
   })
-  const sort = $('#sortOrder')
-  if (sort) {
-    sort.disabled = recent
-    if (recent) sort.value = 'opened'
+  const sort = $('#sortMenu [aria-pressed="true"]').value
+  if (sort === 'title' || sort === 'titleDesc') {
+    rows.sort((a, b) => (sort === 'title' ? 1 : -1) * a.title.localeCompare(b.title))
+  } else if (sort === 'new' || sort === 'old') {
+    rows.sort((a, b) => (sort === 'old' ? 1 : -1) * ((a.id || a.paper) - (b.id || b.paper)))
+  } else if (sort === 'openedAsc') {
+    rows.sort((a, b) => a.opened && b.opened ? a.opened.localeCompare(b.opened) : Number(!a.opened) - Number(!b.opened))
   }
-  // The API already orders by opened with full database precision.
-  if (val('sortOrder') === 'title') rows.sort((a, b) => a.title.localeCompare(b.title))
-  else if (val('sortOrder') === 'new') rows.sort((a, b) => (b.id || 0) - (a.id || 0))
   $('#count').textContent = rows.length + ' 篇'
   target.innerHTML =
     `<div class="paper-row headings"><span></span><span>论文标题</span><span class="authors">作者</span><span class="tags">标签</span><time>最近阅读</time></div>` +
@@ -471,12 +643,21 @@ async function renderItems(refresh = false) {
   bind('newPaper', importDialog)
   all('.pick').forEach((e) => (e.onchange = batch))
   batch()
+  all('[data-drag-item]').forEach((handle) => {
+    handle.ondragstart = (event) => {
+      const id = Number(handle.dataset.dragItem)
+      const checked = all('.pick:checked').map((input) => Number(input.value))
+      event.dataTransfer.setData(itemDragType, (checked.includes(id) ? checked : [id]).join(','))
+      event.dataTransfer.effectAllowed = 'copy'
+    }
+  })
   for (const i of rows) {
     const key = rowKey(i)
     async function join() {
       if (i.id) return i.id
       let id = await api('join/' + i.paper, {})
       lib = await api('library')
+      syncMaterials()
       return id
     }
     bind('open' + key, async () => read(await join()))
@@ -488,16 +669,7 @@ async function renderItems(refresh = false) {
     bind('tags' + key, () => categories(i.id, 'tag'))
     bind('sort' + key, () => categories(i.id, 'folder'))
     bind('admin' + key, () => admin({ ...i, id: i.paper }))
-    bind('drop' + key, async () => {
-      const message = i.personal
-        ? '将永久删除上传的 PDF 文件及阅读记录，保留聊天。确定删除？'
-        : '移出此文献并删除个人阅读记录？聊天将保留。'
-      if (!confirm(message)) return
-      await del('items/' + i.id)
-      if (lastItem === i.id) lastItem = null
-      lib = await api('library')
-      renderItems()
-    })
+    bind('drop' + key, () => confirmTrashItems([i.id]))
   }
 }
 function admin(i) {

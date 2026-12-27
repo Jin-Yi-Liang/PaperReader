@@ -33,7 +33,8 @@ public class ReadingDao {
 
   public List<Map<String, Object>> selectionChats(long item, long uid) {
     return db.rows(
-        "select c.*,r.locator from conversation c join conversation_resource r on"
+        "select c.id,c.kind,coalesce(c.renamed_title,c.title) title,r.locator"
+            + " from conversation c join conversation_resource r on"
             + " c.id=r.conversation where r.item=? and r.message is null and c.uid=?",
         item,
         uid);

@@ -13,13 +13,13 @@ const btn = (id, label, style = '', symbol = '') =>
   `<button id="${id}" class="${style}" aria-label="${esc(label)}">${symbol ? icon(symbol) : ''}<span>${esc(label)}</span></button>`
 const glyph = (id, symbol, label) =>
   `<button id="${id}" class="icon" title="${esc(label)}" aria-label="${esc(label)}">${icon(symbol)}</button>`
-const options = (arr, selected) =>
-  arr
-    .map(
-      ([id, label]) =>
-        `<option value="${esc(id)}" ${String(id) === String(selected) ? 'selected' : ''}>${esc(label)}</option>`,
-    )
-    .join('')
+function selectField(id, label, choices, selected) {
+  const options = choices.map(([value, text]) =>
+    `<option value="${esc(value)}" ${String(value) === String(selected) ? 'selected' : ''}>${esc(text)}</option>`
+  ).join('')
+  return `<select id="${id}" aria-label="${esc(label)}">
+    <button type="button"><selectedcontent></selectedcontent></button>${options}</select>`
+}
 const field = (id, placeholder, type = 'text') =>
   `<input id="${id}" type="${type}" aria-label="${esc(placeholder)}" placeholder="${esc(placeholder)}">`
 const val = (id) => $('#' + id).value.trim(),
@@ -28,7 +28,6 @@ const val = (id) => $('#' + id).value.trim(),
     if (e) e.onclick = fn
   }
 let sessionEpoch = 0
-let compactBeforeAssistant
 let user, lib, models, book, globalChat, lastItem, timer, saveTimer, poll, selection
 function notify(text) {
   let n = $('#notice')
@@ -63,10 +62,8 @@ async function api(path, data, method) {
 }
 const del = (path) => api(path, undefined, 'DELETE')
 function show(html, title = '', mode = '') {
-  if (main.dataset.page !== 'chat') stopWatching()
-  if ($('#tools') && mode === 'floating') $('#tools').hidden = true
   dialog.className = mode
-  $('dialog .modal-head b').innerHTML = (mode === 'floating' ? icon('drag') : '') + esc(title)
+  $('dialog .modal-head b').innerHTML = esc(title)
   $('dialog section').innerHTML = html
   if (!dialog.open) {
     dialog.removeAttribute('style')
@@ -75,13 +72,6 @@ function show(html, title = '', mode = '') {
   dialog.scrollTop = 0
 }
 function page(html, active) {
-  if (active !== 'chat') {
-    chatRequest++
-    if (compactBeforeAssistant !== undefined) {
-      document.body.classList.toggle('compact', compactBeforeAssistant)
-      compactBeforeAssistant = undefined
-    }
-  }
   if (active !== 'last') document.title = 'PaperReader · 论文阅读室'
   if (active !== 'last' && user) {
     loading++
@@ -97,13 +87,18 @@ function page(html, active) {
   document.body.classList.remove('drawer')
   $('#showcase').hidden = !!user
   syncMotion()
-  if (active !== 'chat' || main.dataset.page !== 'chat') dialog.close()
-  stopWatching()
+  dialog.close()
+  // Move the same launcher between the floating position and the reader's tool rail.
+  const launcher = $('#assistantToggle')
   main.innerHTML = html
   main.dataset.page = active || ''
+  if (active === 'last') $('.rail').append(launcher)
+  else $('#assistantPanel').after(launcher)
+  launcher.hidden = !user
+  syncAssistantPage()
   bind('backHome', () => library())
   if (active !== 'library') renderFolderNav()
-  for (const id of ['chat', 'blog', 'settings']) {
+  for (const id of ['blog', 'settings']) {
     const entry = $('#sidebar-' + id)
     entry?.classList.toggle('active', active === id)
     if (active === id) entry?.setAttribute('aria-current', 'page')
@@ -119,10 +114,10 @@ function login() {
   clearTimeout(saveTimer)
   CSS.highlights?.clear()
   user = lib = models = book = globalChat = lastItem = selection = null
-  $('nav').hidden = true
+  $('#sidebarNav').hidden = true
   $('#workspace').replaceChildren()
   $('#identity').replaceChildren()
-  compactBeforeAssistant = undefined
+  resetAssistant()
   collapsedFolders.clear()
   document.body.classList.remove('compact')
   page(`<div class="login">
@@ -131,10 +126,11 @@ function login() {
  <form id="credentials">
  <label>用户名<input id="username" required placeholder="你的用户名" autocomplete="username"></label>
  <label>密码<input id="password" required type="password" placeholder="至少 8 个字符" autocomplete="current-password"></label>
- <button class="primary" id="signin">登录</button></form>
+ <p id="authError" role="alert" hidden></p><button class="primary" id="signin">登录</button></form>
  <p><span id="authHint">还没有账号？</span>${btn('signup', '注册', 'link')}</p></div>`)
   let registering = false
   bind('signup', () => {
+    $('#authError').hidden = true
     registering = !registering
     $('.login h1').textContent = registering ? '创建账号' : '欢迎回来'
     $('.login h1+p').textContent = registering
@@ -152,12 +148,19 @@ function login() {
     const submit = $('#signin'),
       toggle = $('#signup')
     submit.disabled = toggle.disabled = true
+    $('#authError').hidden = true
     try {
       await api(registering ? 'register' : 'login', {
         username: val('username'),
         password: $('#password').value,
       })
       await start()
+    } catch (error) {
+      const status = $('#authError')
+      if (status) {
+        status.hidden = false
+        status.textContent = error.message
+      }
     } finally {
       submit.disabled = toggle.disabled = false
     }
@@ -168,7 +171,7 @@ async function start() {
   if (!user) return
   models = await api('models')
   lib = await api('library')
-  $('nav').hidden = false
+  $('#sidebarNav').hidden = false
   const username = esc(user.profile.username)
   const initial = esc([...user.profile.username][0].toUpperCase())
   $('#identity').innerHTML =
@@ -188,7 +191,9 @@ async function start() {
   if (url.searchParams.has('chat')) {
     const id = Number(url.searchParams.get('chat'))
     try {
-      return await chat(id || null, [], 'CHAT', null, true)
+      await library()
+      history.replaceState(null, '', '/?chat=' + (id || ''))
+      return await chat(id || null)
     } catch (e) {
       if (!user) return
       notify(e.message)
@@ -199,13 +204,17 @@ async function start() {
   if (requested && requested === lastItem) await read(lastItem, url.searchParams.get('fmt'))
   else {
     await library()
-    if (matchMedia('(max-width: 850px)').matches) document.body.classList.add('drawer')
     syncSidebarButton()
   }
 }
 function modelSelect(id = 'model') {
-  let current = models.configs.find((m) => m.is_default)?.model || models.system
-  return `<select aria-label="本轮模型" id="${id}">${options([['', current ? '默认 · ' + current + (models.vision.includes(current) ? ' · 视觉' : '') : '选择模型'], [0, models.system || '系统模型未配置'], ...models.configs.map((c) => [c.id, c.model + ' #' + c.id + (models.vision.includes(c.model) ? ' · 视觉' : '')])])}</select>`
+  const current = models.configs.find((m) => m.is_default)?.model || models.system
+  const vision = (model) => models.vision.includes(model) ? ' · 视觉' : ''
+  return selectField(id, id === 'readerModel' ? '翻译模型' : '本轮模型', [
+    ['', current ? '默认 · ' + current + vision(current) : '选择模型'],
+    [0, models.system || '系统模型未配置'],
+    ...models.configs.map((c) => [c.id, c.model + ' #' + c.id + vision(c.model)]),
+  ])
 }
 const modelId = (id) => (val(id) ? Number(val(id)) : null)
 function syncSidebarButton() {
@@ -226,9 +235,9 @@ async function signOut() {
   login()
 }
 function navigation() {
-  $('#aux').insertAdjacentHTML('afterbegin', btn('sidebar-chat', '智能体', 'nav-link', 'chat'))
-  $('#sidebar-chat').title = '智能体'
-  bind('sidebar-chat', () => chat(globalChat || null, [], 'CHAT', null, true))
+  $('#assistantToggle').innerHTML = icon('assistant') + '<span>研究助手</span>'
+  $('#assistantToggle').title = '打开研究助手'
+  bind('assistantToggle', toggleAssistant)
   const sidebarLinks = [
     ['blog', '开发日志', blog],
     ['settings', '设置', settings],
@@ -240,21 +249,43 @@ function navigation() {
     bind(button, action)
   }
   matchMedia('(max-width: 850px)').addEventListener('change', syncSidebarButton)
+  window.addEventListener('resize', () => {
+    if (main.dataset.page !== 'last') return
+    if (!$('#assistantPanel').hidden) makeReaderRoom('assistant')
+    else if (innerWidth < 1120 && !$('#chapterPane').hidden) closePanel()
+  })
   $('#collapse').innerHTML = icon('menu')
   bind('collapse', () => {
     document.body.classList.toggle(matchMedia('(max-width: 850px)').matches ? 'drawer' : 'compact')
     syncSidebarButton()
   })
   document.addEventListener('keydown', (e) => {
-    if (dialog.open || e.target.closest('input,select,textarea')) return
+    if (dialog.open || e.isComposing) return
+    // Escape should dismiss an open picker before its containing panel.
+    if (e.key === 'Escape' && CSS.supports('selector(:open)') && e.target.closest('select:open')) return
+    if (e.key === 'Escape' && e.target.closest('.popup[open]')) {
+      const popup = e.target.closest('.popup')
+      popup.open = false
+      popup.querySelector('summary').focus()
+      return
+    }
+    if (e.key === 'Escape' && !$('#assistantPanel').hidden) {
+      if ($('#assistantHistory') && !$('#assistantHistory').hidden) {
+        $('#toggleThreads').click()
+        $('#toggleThreads').focus()
+      } else closeAssistant()
+      return
+    }
+    if (e.target.closest('input,select,textarea')) return
     if (e.key === 'Escape') {
       if ($('#translationPreview') && !$('#translationPreview').hidden)
         $('#translationPreview').hidden = true
+      else if ($('#chapterPane') && !$('#chapterPane').hidden) toggleChapters(false)
       else if ($('.reader aside')) closePanel()
       document.body.classList.remove('drawer')
       syncSidebarButton()
     }
-    if ((e.key === '/' || ((e.metaKey || e.ctrlKey) && e.key === 'k')) && $('#search')) {
+    if ((e.key === '/' || ((e.metaKey || e.ctrlKey) && e.key === 'k')) && $('#search') && !$('#toggleLibrarySearch').closest('[hidden]')) {
       e.preventDefault()
       if ($('#catalogSearchBar')?.hidden) $('#toggleLibrarySearch')?.click()
       else $('#search').focus()
@@ -263,11 +294,6 @@ function navigation() {
   $('dialog form button').innerHTML = icon('close')
   dialog.onclose = () => {
     if (dialog.open) return
-    if (main.dataset.page !== 'chat') {
-      chatRequest++
-      stopWatching()
-    }
-    $('#connector').style.display = 'none'
     dialog.removeAttribute('style')
     $('dialog section').replaceChildren()
   }

@@ -271,12 +271,23 @@ task = call(a, f"chats/{cancel}")["tasks"][0]["id"]
 call(a, f"tasks/{task}/cancel", {})
 wait(cancel, "CANCELLED")
 call(a, f"items/{private}", method="DELETE")
-cleared(path)
+assert path.is_file()
+call(a, f"read/{private}", deny=True)
+assert private in [item["id"] for item in call(a, "items/trash")]
+assert private not in [item["id"] for item in call(b, "items/trash")]
+call(b, "items/trash", {"item": private, "restore": True}, deny=True)
 retained = call(a, f"chats/{chat}")
 assert len(retained["messages"]) == 4 and any(
     r["item"] is None for r in retained["refs"]
 )
 call(a, f"files/{run}/context.json", deny=True)
+call(a, "items/trash", {"item": private, "restore": True})
+assert call(a, f"read/{private}")["paper"]["id"] == private
+call(a, f"items/{private}", method="DELETE")
+sql(f"update item set deleted_at=now()-interval 31 day where id={private}")
+assert private not in [item["id"] for item in call(a, "items/trash")]
+call(a, "items/trash", {"item": private, "restore": True}, deny=True)
+assert sql(f"select count(*) from item where id={private}") == "1"
 call(a, f"items/{first}", method="DELETE")
 assert call(b, f"read/{second}")["paper"]["paper"] == paper
 print("retry, cancellation, timeout, revocation and cleanup passed")

@@ -64,7 +64,7 @@ async function settings() {
     show(
       '<div class="stack">' +
         field('member', '目标用户名') +
-        '<select id="role"><option value="admin">授予管理员权限</option><option value="user">移除管理员权限</option></select>' +
+        selectField('role', '权限变更', [['admin', '授予管理员权限'], ['user', '移除管理员权限']]) +
         field('why', '操作原因') +
         btn('assign', '提交更改', 'primary') +
         '</div>',

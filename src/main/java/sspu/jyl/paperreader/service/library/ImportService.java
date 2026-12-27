@@ -68,11 +68,15 @@ public record ImportService(
   }
 
   public long join(long uid, long paper) {
-    return tx.atomic(() -> attach(uid, paper));
+    return tx.atomic(() -> {
+      accountDao.lock(uid);
+      return attach(uid, paper);
+    });
   }
 
   long attach(long u, long p) {
     dao.requireActive(p);
+    require(!dao.inTrash(u, p), "此论文在最近删除中，可以从那里恢复");
     dao.attach(u, p);
     return num(dao.item(u, p), "id");
   }

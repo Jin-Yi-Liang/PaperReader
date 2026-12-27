@@ -20,7 +20,8 @@ public class LibraryDao {
   }
 
   public List<Map<String, Object>> folderLinks(long uid) {
-    return db.rows("select * from folder_item where uid=?", uid);
+    return db.rows("select f.* from folder_item f join item i on i.id=f.item"
+        + " where f.uid=? and i.deleted_at is null", uid);
   }
 
   public List<Map<String, Object>> tagLinks(long uid) {
@@ -33,7 +34,7 @@ public class LibraryDao {
   }
 
   public void requireItem(long item, long uid) {
-    db.one("select id from item where id=? and uid=?", item, uid);
+    db.one("select id from item where id=? and uid=? and deleted_at is null", item, uid);
   }
 
   public void linkTag(long uid, long tag, long item) {
@@ -48,11 +49,16 @@ public class LibraryDao {
 
   public void link(long uid, long id, long item, boolean folder) {
     String link = folder ? "folder_item" : "item_tag";
-    db.exec("insert into " + link + " values(?,?,?)", uid, id, item);
+    db.exec("insert into " + link + " values(?,?,?) on duplicate key update item=item", uid, id, item);
   }
 
-  public void detachChildren(long uid, long parent) {
-    db.exec("update folder set parent=null where uid=? and parent=?", uid, parent);
+  public void liftFolder(long uid, long id, Long parent) {
+    if (parent != null)
+      db.exec(
+          "insert ignore into folder_item(uid,folder,item)"
+              + " select uid,?,item from folder_item where uid=? and folder=?",
+          parent, uid, id);
+    db.exec("update folder set parent=? where uid=? and parent=?", parent, uid, id);
   }
 
   public void deleteCategory(long uid, long id, boolean folder) {
@@ -99,24 +105,33 @@ public class LibraryDao {
         item);
   }
 
-  public Map<String, Object> lockItem(long uid, long item) {
-    return db.one("select personal from item where uid=? and id=? for update", uid, item);
+  private static final String RECOVERABLE =
+      "i.deleted_at > now() - interval 30 day and i.trash_closed_at is null";
+
+  public boolean moveToTrash(long uid, long item) {
+    return db.exec("update item set deleted_at=now(6),trash_closed_at=null"
+        + " where uid=? and id=? and deleted_at is null", uid, item) == 1;
   }
 
-  public void deleteItem(long item, long uid) {
-    db.exec("delete from item where id=? and uid=?", item, uid);
+  public List<Map<String, Object>> recentTrash(long uid) {
+    return db.rows(
+        """
+        select i.id,i.paper,i.personal,i.deleted_at,coalesce(p.title,f.title) title
+        from item i left join paper p on p.id=i.paper
+        left join personal f on f.id=i.personal and f.uid=i.uid
+        where i.uid=? and
+        """ + RECOVERABLE + " order by i.deleted_at desc,i.id desc", uid);
   }
 
-  public void queuePrivate(long uid, long personal) {
-    db.exec(
-        "insert into cleanup(storage_key) select storage_key from personal where uid=? and"
-            + " id=?",
-        uid,
-        personal);
+  public boolean restore(long uid, long item) {
+    return db.exec("update item i set deleted_at=null,trash_closed_at=null where uid=? and id=? and "
+        + RECOVERABLE, uid, item) == 1;
   }
 
-  public void deletePrivate(long personal, long uid) {
-    db.exec("delete from personal where id=? and uid=?", personal, uid);
+  public void closeTrash(long uid, Long item) {
+    var sql = "update item i set trash_closed_at=now(6) where uid=? and " + RECOVERABLE;
+    if (item == null) db.exec(sql, uid);
+    else db.exec(sql + " and id=?", uid, item);
   }
 
   static final String META =
@@ -130,7 +145,7 @@ public class LibraryDao {
   // A search returns one row per edition. An unsaved hit has a paper id but no personal id.
   // Ownership always comes from the session, including on the left side of the outer join.
   public List<Map<String, Object>> catalog(
-      long uid, String term, boolean discover, Set<Long> tags, boolean includeInactive) {
+      long uid, String term, boolean discover, Set<Long> tags, boolean allTags, boolean includeInactive) {
     String owned =
         """
         select i.id,i.paper,i.personal,i.opened,coalesce(p.title,f.title) title,p.active
@@ -138,16 +153,16 @@ public class LibraryDao {
             + META
             + """
               from item i left join personal f on f.id=i.personal and f.uid=i.uid
-              left join paper p on p.id=i.paper where i.uid=?
+              left join paper p on p.id=i.paper where i.uid=? and i.deleted_at is null
               """;
     var args = new ArrayList<Object>();
     args.add(uid);
     if (tags != null && !tags.isEmpty()) {
-      owned +=
-          " and exists(select 1 from item_tag t where t.uid=i.uid and t.item=i.id and t.tag in ("
-              + String.join(",", Collections.nCopies(tags.size(), "?"))
-              + "))";
+      String matching = " from item_tag t where t.uid=i.uid and t.item=i.id and t.tag in ("
+          + String.join(",", Collections.nCopies(tags.size(), "?")) + ")";
+      owned += allTags ? " and (select count(*)" + matching + ")=?" : " and exists(select 1" + matching + ")";
       args.addAll(tags);
+      if (allTags) args.add(tags.size());
     } else if (discover || !term.isEmpty()) {
       owned +=
           """
@@ -157,7 +172,8 @@ public class LibraryDao {
               + META
               + """
                 from paper p where (p.active or ?) and not exists
-                (select 1 from item i where i.uid=? and i.paper=p.id)
+                (select 1 from item i where i.uid=? and i.paper=p.id and
+                  (i.deleted_at is null or (i.deleted_at > now() - interval 30 day and i.trash_closed_at is null)))
                 """;
       args.add(includeInactive);
       args.add(uid);

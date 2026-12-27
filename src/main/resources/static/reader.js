@@ -66,7 +66,10 @@ async function jump(a) {
   if (a.fmt !== book.view.fmt) await read(lastItem, a.fmt)
   if (!$('.page') || !book.view.blocks[a.block] || a.hash !== book.view.hash)
     return notify('原文已变化，无法定位')
-  if (matchMedia('(max-width:990px)').matches) closePanel()
+  if (matchMedia('(max-width:1000px)').matches) {
+    closePanel()
+    toggleChapters(false)
+  }
   if (a.region && a.hash === book.view.hash) {
     $('#block' + a.block).scrollIntoView({ block: 'center' })
     visualEditor(a.block, a.region.index, structuredClone(a))
@@ -243,6 +246,7 @@ async function translate(a, scope, model = modelId('readerModel')) {
 function previewTranslation(t) {
   const pdf = book.view.fmt === 'PDF'
   const el = $('#translationPreview')
+  if (!$('#assistantPanel').hidden && innerWidth <= 1000) closeAssistant()
   el.hidden = false
   el.innerHTML = `<div class="row"><strong class="grow">${icon('translate')} 译文</strong>${glyph('closePreview', 'close', '关闭译文')}</div>
     <div class="prose">${mathProse(t.result)}</div>
@@ -278,23 +282,54 @@ function toolsAt(r) {
       ? bounds.top - tools.offsetHeight - 8
       : Math.min(innerHeight - tools.offsetHeight - 8, bounds.bottom + 8)) + 'px'
 }
+function readingPosition() {
+  if (main.dataset.page === 'last' && book?.view.fmt === 'HTML' && $('.page .block'))
+    return getPosition()
+}
+
+// Keep at least one working column for the document when panels share a narrow reader.
+function makeReaderRoom(opening) {
+  if (main.dataset.page !== 'last') return
+  const assistant = !$('#assistantPanel').hidden
+  const compact = innerWidth <= 1000 || (assistant && innerWidth <= 1350)
+  if (opening !== 'assistant' && compact && assistant) closeAssistant()
+  if (opening === 'assistant' && compact) {
+    closePanel()
+    toggleChapters(false)
+  } else if (compact || (assistant && innerWidth < 1800) || innerWidth < 1120) {
+    if (opening === 'tools') toggleChapters(false)
+    else if (opening === 'chapters' || !$('#chapterPane').hidden) closePanel()
+  }
+}
+
 function openPanel(id) {
   const aside = $('.reader aside')
+  const pos = readingPosition()
+  makeReaderRoom('tools')
   aside.hidden = false
+  if (pos) restorePosition(pos)
   tab(id)
   $('#panelToggle').setAttribute('aria-expanded', 'true')
 }
 function closePanel() {
-  $('.reader aside').hidden = true
+  const aside = $('.reader aside')
+  const pos = !aside.hidden && readingPosition()
+  aside.hidden = true
+  if (pos) restorePosition(pos)
   $('#panelToggle').setAttribute('aria-expanded', 'false')
-  all('.rail button').forEach((e) => e.classList.remove('active'))
+  setActiveTool(null)
+}
+function setActiveTool(id) {
+  for (const button of all('.rail [data-target]')) {
+    const active = button.dataset.target === id
+    button.classList.toggle('active', active)
+    button.setAttribute('aria-pressed', String(active))
+  }
 }
 function tab(id) {
-  all('.rail button').forEach((e) =>
-    e.classList.toggle('active', !$('.reader aside').hidden && e.dataset.target === id),
-  )
+  setActiveTool($('.reader aside').hidden ? null : id)
   all('[data-pane]').forEach((panel) => (panel.hidden = panel.dataset.pane !== id))
-  all('.tabs button').forEach((b) => b.classList.toggle('active', b.id === id + 'Tab'))
+  $('#readerPaneTitle').textContent = $('#rail' + id).getAttribute('aria-label')
 }
 function noteEditor(n = {}) {
   let id = lastItem
@@ -475,6 +510,105 @@ function watchFormats(id, data) {
   }
   check()
 }
+function chapterTitleFor(a) {
+  if (!a || book?.view.hash !== a.hash || book.view.fmt !== a.fmt) return ''
+  const chapters = book.chapters || []
+  const chapter = chapters.findLast((c) => c.block < a.block || (c.block === a.block &&
+    (c.start == null ? c.ratio === 0 : c.start <= a.start)))
+  return (chapter || chapters.find((c) => c.block === a.block))?.title || ''
+}
+
+function toggleChapters(open = $('#chapterPane').hidden) {
+  const pos = readingPosition()
+  if (open) makeReaderRoom('chapters')
+  $('#chapterPane').hidden = !open
+  if (pos) restorePosition(pos)
+  $('#chapterToggle').setAttribute('aria-expanded', String(open))
+  if (open) updateChapter()
+}
+
+function renderChapters(data, chapters) {
+  if (book !== data || !$('#chapterList')) return
+  data.chapters = chapters
+  $('#chapterList').innerHTML = chapters.map((chapter, index) =>
+    `<button type="button" data-chapter="${index}" style="--depth:${Math.min(5, chapter.depth)}">
+      <span>${esc(chapter.title)}</span>${data.view.fmt === 'PDF' ? '<small>' + (chapter.block + 1) + '</small>' : ''}
+    </button>`).join('') || '<p>没有可识别的章节。' + (data.view.fmt === 'PDF' ? '可使用页码跳转。' : '') + '</p>'
+  all('[data-chapter]').forEach((button) => {
+    button.onclick = () => {
+      const chapter = chapters[Number(button.dataset.chapter)]
+      if (data.view.fmt === 'PDF' && !pdfReader?.ready) return
+      restorePosition({ ...chapter, hash: data.view.hash })
+      if (matchMedia('(max-width: 1000px)').matches) toggleChapters(false)
+      updateChapter()
+    }
+  })
+  updateChapter()
+  refreshChatHistory()
+}
+
+function updateChapter() {
+  if ($('#chapterPane')?.hidden || !$('.page .block') || !book?.chapters?.length) return
+  const pos = getPosition()
+  const index = book.chapters.findLastIndex((c) => c.block < pos.block ||
+    (c.block === pos.block && c.ratio <= pos.ratio + 0.015))
+  const current = $('#chapterList [aria-current]')
+  const next = $('#chapterList [data-chapter="' + index + '"]')
+  if (current === next) return
+  current?.removeAttribute('aria-current')
+  next?.setAttribute('aria-current', 'location')
+}
+
+async function showAcademic(id) {
+  show('<div id="public">正在查询 Crossref 与 OpenReview…</div>', '发表与公开评审', 'wide')
+  const el = $('#public')
+  let a
+  try {
+    a = await api('academic/' + id)
+  } catch (error) {
+    if (el.isConnected) el.textContent = '查询失败：' + error.message
+    return
+  }
+  if (!el.isConnected) return
+  if (!a.publications) {
+    el.textContent = a.status
+    return
+  }
+  let row = (x) =>
+    `<div class="entry prose">${mathProse(x.venue || x.body)} <a target="_blank" rel="noreferrer" href="${esc(x.url)}">来源 ↗</a></div>`
+  el.innerHTML =
+    '<h3>Crossref · 发表信息</h3>' +
+    (a.crossrefStatus ? '<p>' + esc(a.crossrefStatus) + '</p>' : '') +
+    (a.publications?.map(row).join('') || (a.crossrefStatus ? '' : '未匹配到发表信息')) +
+    '<h3>OpenReview · 公开评审及决定</h3>' +
+    (a.openReviewStatus ? '<p>' + esc(a.openReviewStatus) + '</p>' : '') +
+    (a.forums?.map(row).join('') || '') +
+    (a.reviews
+      ?.map(
+        (x) =>
+          row(x) +
+          a.responses
+            .filter((y) => y.review === x.id)
+            .map((y) => '<b>作者回复</b>' + row(y))
+            .join(''),
+      )
+      .join('') || (a.openReviewStatus ? '' : '没有匹配的公开评审'))
+}
+
+function htmlChapters(view) {
+  // arXiv may use h6 for an abstract immediately below an h1.
+  const levels = []
+  const chapters = []
+  view.blocks.forEach((b, block) => {
+    if (!/^h[1-6]$/.test(b.kind)) return
+    const level = Number(b.kind[1])
+    while (levels.length && levels.at(-1) >= level) levels.pop()
+    chapters.push({ block, title: b.text, depth: levels.length, ratio: 0 })
+    levels.push(level)
+  })
+  return chapters
+}
+
 let loading = 0
 async function read(id, fmt) {
   const request = ++loading
@@ -482,6 +616,7 @@ async function read(id, fmt) {
   clearTimeout(saveTimer)
   let data = await api('read/' + id + (fmt ? '?fmt=' + encodeURIComponent(fmt) : ''))
   if (request !== loading || !user) return
+  if (!$('#assistantPanel').hidden && innerWidth <= 1000) closeAssistant()
   lastItem = id
   book = data
   selection = null
@@ -494,54 +629,56 @@ async function read(id, fmt) {
     ['notes', '笔记', 'note'],
   ]
   document.title = data.paper.title + ' · PaperReader'
-  const outline = `<select id="toc" aria-label="章节目录"><option value="">章节目录</option>${options(view.blocks.flatMap((b, i) => (b.kind.startsWith('h') ? [[i, b.text]] : [])))}</select>`
   page(
-    `<div class="readerbar"><div class="paper-name">${glyph('backLib', 'back', '返回文献库')}<b title="${esc(data.paper.title)}">${esc(data.paper.title)}</b></div>
+    `<div class="readerbar"><div class="paper-name">${glyph('backLib', 'back', '返回文献库')}${glyph('chapterToggle', 'list', '章节目录')}<b title="${esc(data.paper.title)}">${esc(data.paper.title)}</b></div>
     <div class="switch">${data.formats.map((f) => btn(f, f, f === view.fmt ? 'active' : '')).join('')}</div>
     <div class="reading-actions">${btn('academic', '发表与评审', 'subtle', 'info') + btn('fullEntry', '全文翻译', 'secondary', 'translate') + btn('analyze', '分析本文', 'ai', 'chat') + glyph('panelToggle', 'panel', '展开或收起侧栏')}</div></div>
-    <div class="reader"><div class="reading ${pdf ? 'pdf-reader' : 'html-reader'}">
-    ${pdf ? pdfBar(view.blocks.length) : '<div class="reading-tools">' + outline + glyph('smaller', 'minus', '缩小文字') + glyph('larger', 'add', '放大文字') + '</div>'}
-    <article class="page"></article></div>
-    <aside hidden><div class="tabs">${
-      panes
-        .filter(([key]) => key !== 'translations')
-        .map(([key, label]) => btn(key + 'Tab', label))
-        .join('') + glyph('closePane', 'close', '收起侧栏')
-    }</div>
+    <div class="reader"><nav id="chapterPane" aria-label="章节目录" hidden>
+      <div class="row between"><b>章节目录</b>${glyph('closeChapters', 'close', '收起章节目录')}</div>
+      <div id="chapterList"><p>正在读取章节…</p></div>
+    </nav><div class="reading ${pdf ? 'pdf-reader' : 'html-reader'}">
+    ${pdf ? pdfBar(view.blocks.length) : '<div class="reading-tools" role="group" aria-label="正文字号"><b aria-hidden="true">Aa</b><span>字号</span>' + glyph('smaller', 'minus', '缩小文字') + '<output id="fontSize"></output>' + glyph('larger', 'add', '放大文字') + '</div>'}
+    <article class="page" tabindex="0" aria-label="论文正文"></article></div>
+    <aside hidden><div class="reader-pane-head"><b id="readerPaneTitle"></b>${glyph('closePane', 'close', '收起侧栏')}</div>
     <div data-pane="history" id="history"></div>
     <div data-pane="translations"><div class="stack">${modelSelect('readerModel') + btn('full', '全文翻译', 'secondary', 'translate')}<small id="progress"></small>
-    <label id="displayOptions" hidden>译文显示<select id="mode" aria-label="译文显示">${options(
+    <label id="displayOptions" hidden>译文显示${selectField('mode', '译文显示',
       [
         ['SIDE', '仅侧栏'],
         ['APPEND', '原文下方'],
         ['REPLACE', '临时替换原文'],
       ],
       'SIDE',
-    )}</select></label>
+    )}</label>
     </div><div id="translations"></div></div>
     <div data-pane="notes" id="notes"></div></aside>
-    <div class="rail">${panes.map(([key, label, image]) => glyph('rail' + key, image, label)).join('')}${glyph('readerChat', 'chat', '研究助手')}</div></div>
+    <div class="rail">${panes.map(([key, label, image]) => glyph('rail' + key, image, label)).join('')}</div></div>
     <div id="translationPreview" hidden></div>
     <div id="tools" hidden>${btn('highlight', '高亮', '', 'mark') + btn('comment', '评论', '', 'comment') + btn('translate', '翻译', '', 'translate') + btn('ask', '提问', '', 'chat')}</div>`,
     'last',
   )
   bind('backLib', () => library())
+  $('#chapterToggle').setAttribute('aria-controls', 'chapterPane')
+  $('#chapterToggle').setAttribute('aria-expanded', 'false')
+  bind('chapterToggle', () => toggleChapters())
+  bind('closeChapters', () => {
+    toggleChapters(false)
+    $('#chapterToggle').focus()
+  })
   for (const [key] of panes) {
     const rail = $('#rail' + key)
     rail.dataset.target = key
     bind('rail' + key, () => (rail.classList.contains('active') ? closePanel() : openPanel(key)))
-    bind(key + 'Tab', () => tab(key))
+    rail.setAttribute('aria-controls', key)
   }
-  bind('readerChat', () => chat(globalChat || null))
   bind('closePane', closePanel)
   bind('panelToggle', () => ($('.reader aside').hidden ? openPanel('history') : closePanel()))
   let panel = $('.page')
   panel.style.fontSize = user.profile.font + 'px'
   panel.innerHTML = `<div class="paper-text">${view.blocks.map(pdf ? pdfPage : blockHTML).join('')}</div>`
   if (!pdf) {
-    $('#toc').onchange = (e) => {
-      if (e.target.value) $('#block' + e.target.value)?.scrollIntoView()
-    }
+    renderChapters(data, htmlChapters(view))
+    $('#fontSize').value = user.profile.font + ' px'
     for (const [id, by] of [
       ['smaller', -1],
       ['larger', 1],
@@ -549,6 +686,7 @@ async function read(id, fmt) {
       bind(id, () => {
         const pos = getPosition()
         panel.style.fontSize = clamp(parseInt(panel.style.fontSize) + by, 12, 36) + 'px'
+        $('#fontSize').value = parseInt(panel.style.fontSize) + ' px'
         restorePosition(pos)
       })
   }
@@ -617,40 +755,19 @@ async function read(id, fmt) {
       if (panel.isConnected) fullPlan()
     }
   })
-  bind('academic', async () => {
-    show('<div id="public">正在查询 Crossref 与 OpenReview…</div>', '发表与公开评审', 'wide')
-    let el = $('#public'),
-      a = await api('academic/' + id)
-    let row = (x) =>
-      `<div class="entry prose">${mathProse(x.venue || x.body)} <a target="_blank" rel="noreferrer" href="${esc(x.url)}">来源 ↗</a></div>`
-    el.innerHTML =
-      esc(a.status) +
-      '<h3>发表信息 · 按题名匹配</h3>' +
-      (a.publications?.map(row).join('') || '暂无可用记录') +
-      '<h3>OpenReview · 公开评审及决定</h3>' +
-      (a.forums?.map(row).join('') || '') +
-      (a.reviews
-        ?.map(
-          (x) =>
-            row(x) +
-            a.responses
-              .filter((y) => y.review === x.id)
-              .map((y) => '<b>作者回复</b>' + row(y))
-              .join(''),
-        )
-        .join('') || '暂无可用记录')
-  })
+  bind('academic', () => showAcademic(id))
   sidebar()
   translations()
   paint()
   tab('history')
   let p = JSON.parse(data.progress[0]?.locator || 'null')
   closePanel()
-  if (pdf) await embedPdf(panel, view, pdfUrl, p)
+  if (pdf) await embedPdf(panel, view, pdfUrl, p, (chapters) => renderChapters(data, chapters))
   else restorePosition(p)
   if (!panel.isConnected) return
   panel.onscroll = () => {
     pdfReader?.update()
+    updateChapter()
     clearTimeout(saveTimer)
     saveTimer = setTimeout(savePosition, 350)
     $('#tools').hidden = true
@@ -663,10 +780,10 @@ function visualEditor(i, index = 0, saved = null) {
   const region = saved?.region || { x: 0, y: 0, width: 1, height: 1, index, pages: 1 }
   show(
     `<p>拖动框选图表、公式或局部区域。${pages > 1 ? '跨页时会每页截取同一区域。' : ''}</p>
- <div class="row between inset"><select id="pages" aria-label="连续页数">${options(
+ <div class="row between inset">${selectField('pages', '连续页数',
    Array.from({ length: pages }, (_, n) => [n + 1, n ? '连续 ' + (n + 1) + ' 页' : '当前图像']),
    region.pages,
- )}</select>${btn('resetRegion', '选择整图', 'subtle') + btn('explainRegion', '解释所选区域', 'primary', 'chat')}</div>
+ )}${btn('resetRegion', '选择整图', 'subtle') + btn('explainRegion', '解释所选区域', 'primary', 'chat')}</div>
  <small>${fmt === 'PDF' ? '仅发送框选图像和页码，不附加整页文字。' : '视觉模型将收到选定区域、当前对象文本及相关上下文。'}</small>
  <div id="visual"><img draggable="false" alt="无法读取图片，请检查源文件或切换阅读格式" src="${src}"><div></div></div>`,
     '图像与区域',
@@ -715,6 +832,7 @@ function visualEditor(i, index = 0, saved = null) {
   bind('explainRegion', () => {
     if (region.width < 0.01 || region.height < 0.01) throw Error('请选择更大的区域')
     region.pages = +val('pages')
+    dialog.close()
     chat(null, [], 'EXPLAIN', { ...anchor(i), region })
   })
   draw()

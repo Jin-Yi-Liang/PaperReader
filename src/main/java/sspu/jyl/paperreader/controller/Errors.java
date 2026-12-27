@@ -1,5 +1,6 @@
 package sspu.jyl.paperreader.controller;
 
+import jakarta.servlet.http.HttpServletResponse;
 import java.util.Map;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.ResponseEntity;
@@ -29,7 +30,9 @@ public class Errors {
   }
 
   @ExceptionHandler(java.io.IOException.class)
-  ResponseEntity<?> io() {
+  ResponseEntity<?> io(HttpServletResponse response) {
+    // Switching conversations can disconnect an SSE response after its headers were sent.
+    if (response.isCommitted()) return null;
     return ResponseEntity.status(502).body(Map.of("error", "读取失败，请检查文件或稍后重试"));
   }
 }

@@ -5,26 +5,32 @@ GET /api/academic/{id} session:uid:long path:id:long
 GET /api/admin/audit session:uid:long
 GET /api/blog
 GET /api/blog/{id} path:id:long
+GET /api/category/folders/{id}/impact session:uid:long path:id:long
 GET /api/chats session:uid:long
 GET /api/chats/{chat}/messages/{message}/stream session:uid:long path:chat:long path:message:long -> text/event-stream
 GET /api/chats/{id} session:uid:long path:id:long
 GET /api/files/{run}/{kind} session:uid:long path:run:long path:kind:String -> application/octet-stream
 GET /api/imports session:uid:long
-GET /api/library session:uid:long param:query:String= param:discover:boolean=false param:tag:Set?
+GET /api/items/trash session:uid:long
+GET /api/library session:uid:long param:query:String= param:discover:boolean=false param:tag:Set? param:allTags:boolean=false
 GET /api/me session:uid:long
 GET /api/models session:uid:long
 GET /api/read/{id} session:uid:long path:id:long param:fmt:String? -> application/json
 GET /api/read/{id}/formats session:uid:long path:id:long
 GET /api/read/{id}/image session:uid:long path:id:long param:fmt:String param:hash:String param:block:int param:index:int -> image/png
 GET /api/read/{id}/pdf session:uid:long path:id:long param:hash:String? -> application/pdf
+PATCH /api/chats/{id} session:uid:long path:id:long json(title:String,pinned:Boolean,archived:Boolean)
 POST /api/admin/roles session:uid:long json(username:String,admin:boolean,reason:String)
 POST /api/admin/{id} session:uid:long path:id:long param:action:String param:reason:String param:token:String= param:title:String= param:file:MultipartFile?
 POST /api/admin/{id}/preview session:uid:long path:id:long
-POST /api/ask session:uid:long json(chat:Long,item:Long,anchor:Anchor,question:String,goal:String,items:List,library:boolean,model:Long)
+POST /api/ask session:uid:long json(chat:Long,item:Long,anchor:Anchor,question:String,goal:String,items:List,library:boolean,model:Long,chapter:String)
 POST /api/blog session:uid:long json(title:String,body:String)
 POST /api/category session:uid:long json(type:String,id:Long,name:String,parent:Long,item:Long,remove:boolean)
+POST /api/category/folders/{id}/remove session:uid:long path:id:long json(tree:boolean)
 POST /api/chats/{chat}/messages/{message}/{action} session:uid:long path:chat:long path:message:long path:action:String
 POST /api/import session:uid:long json(input:String)
+POST /api/items/batch session:uid:long json(items:Set,folder:Long,trash:boolean)
+POST /api/items/trash session:uid:long json(item:Long,restore:boolean)
 POST /api/join/{paper} session:uid:long path:paper:long
 POST /api/login json(username:String,password:String)
 POST /api/logout

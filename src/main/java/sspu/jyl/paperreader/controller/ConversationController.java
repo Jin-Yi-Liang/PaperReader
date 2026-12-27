@@ -20,6 +20,13 @@ public record ConversationController(ConversationService service) {
     return service.history(uid, id);
   }
 
+  @PatchMapping("/chats/{id}")
+  public void preferences(
+      @RequestAttribute long uid, @PathVariable long id,
+      @RequestBody ConversationService.Preferences change) {
+    service.preferences(uid, id, change);
+  }
+
   @PostMapping("/ask")
   public long ask(@RequestAttribute long uid, @RequestBody Ask a) throws IOException {
     return service.ask(uid, a);

@@ -27,12 +27,34 @@ public class ConversationDao {
   public List<Map<String, Object>> list(long uid) {
     return db.rows(
         """
-select c.id,c.kind,c.title,
-  exists(select 1 from agent_task t where t.conversation=c.id and t.status='RUNNING') running
-from conversation c where c.uid=?
-order by (select max(m.id) from message m where m.conversation=c.id and m.visible) desc,c.id desc
+select c.id,c.kind,c.title,c.renamed_title,c.pinned,c.archived,
+  case when i.deleted_at is null then r.item end item,r.title paper_title,r.locator,r.chapter_title,
+  (select json_arrayagg(x.item) from conversation_resource x
+     join item f on f.id=x.item and f.uid=c.uid and f.deleted_at is null
+     where x.conversation=c.id) related_items,
+  (select m.body from message m where m.conversation=c.id and m.visible
+    and m.role_name='user' order by m.seq limit 1) first_question,
+  coalesce((select max(m.created) from message m where m.conversation=c.id and m.visible),
+    (select max(a.started) from agent_task t join agent_run a on a.task=t.id
+      where t.conversation=c.id)) activity,
+  exists(select 1 from agent_task t where t.conversation=c.id
+    and t.status in ('NEW','RUNNING')) running
+from conversation c left join conversation_resource r on r.id=(
+  select min(b.id) from conversation_resource b
+    where b.conversation=c.id and b.message is null and b.locator is not null)
+left join item i on i.id=r.item
+where c.uid=?
+order by c.pinned desc,
+  (select max(m.id) from message m where m.conversation=c.id and m.visible) desc,c.id desc
 """,
         uid);
+  }
+
+  public void preferences(long uid, long id, String title, Boolean pinned, Boolean archived) {
+    db.exec(
+        "update conversation set renamed_title=coalesce(?,renamed_title),"
+            + " pinned=coalesce(?,pinned),archived=coalesce(?,archived) where uid=? and id=?",
+        title, pinned, archived, uid, id);
   }
 
   public Map<String, Object> conversation(long uid, long conversation) {
@@ -53,9 +75,11 @@ order by (select max(m.id) from message m where m.conversation=c.id and m.visibl
 
   public List<Map<String, Object>> references(long conversation) {
     return db.rows(
-        "select id,conversation,message,item,title,locator,source_snapshot,resource_type"
-            + " from conversation_resource where conversation=? and external_url is null"
-            + " order by id",
+        "select r.id,r.conversation,r.message,case when i.deleted_at is null then r.item end item,"
+            + " r.title,r.locator,r.chapter_title,r.source_snapshot,r.resource_type"
+            + " from conversation_resource r left join item i on i.id=r.item"
+            + " where r.conversation=? and r.external_url is null"
+            + " order by r.id",
         conversation);
   }
 
@@ -101,13 +125,16 @@ from agent_task t where conversation=? order by id
     return db.one("select * from conversation where uid=? and id=? for update", uid, conversation);
   }
 
-  public void bindSelection(long conversation, long item, String title, String locator) {
+  public void bindSelection(
+      long conversation, long item, String title, String locator, String chapter) {
     db.exec(
-        "insert into conversation_resource(conversation,item,title,locator)" + " values(?,?,?,?)",
+        "insert into conversation_resource(conversation,item,title,locator,chapter_title)"
+            + " values(?,?,?,?,?)",
         conversation,
         item,
         title,
-        locator);
+        locator,
+        chapter);
   }
 
   public Map<String, Object> selection(long conversation) {
@@ -118,7 +145,7 @@ from agent_task t where conversation=? order by id
 
   public List<Map<String, Object>> accessibleItems(long uid) {
     return db.rows(
-        "select i.id from item i left join paper p on p.id=i.paper where uid=? and"
+        "select i.id from item i left join paper p on p.id=i.paper where uid=? and i.deleted_at is null and"
             + " (personal is not null or p.active) order by i.id",
         uid);
   }

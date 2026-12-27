@@ -14,7 +14,7 @@ public class DocumentDao {
   public Map<String, Object> ownedItem(long uid, long item) {
     return db.one(
         "select i.*,coalesce(p.title,f.title) title from item i left join paper p on p.id=i.paper"
-            + " left join personal f on f.id=i.personal where i.uid=? and i.id=? and (p.active or"
+            + " left join personal f on f.id=i.personal where i.uid=? and i.id=? and i.deleted_at is null and (p.active or"
             + " i.personal is not null)",
         uid,
         item);

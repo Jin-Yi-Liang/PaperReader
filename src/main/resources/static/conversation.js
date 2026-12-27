@@ -156,6 +156,21 @@ function quoteHtml(a) {
   }
   return a.kind === 'math' ? (typeset(a.quote) ?? esc(a.quote)) : esc(a.quote)
 }
+function materialChoices(items) {
+  return lib.items.filter((i) => i.active !== false).map((i) =>
+    `<label><input type="checkbox" class="scope" value="${i.id}" ${items.has(i.id) ? 'checked' : ''}>${esc(i.title)}</label>`
+  ).join('')
+}
+
+// The drawer can stay mounted while the library changes or a document is imported.
+function syncMaterials() {
+  const choices = $('#materialChoices')
+  if (!choices || !lib) return
+  const checked = new Set(all('.scope:checked').map((e) => Number(e.value)))
+  choices.innerHTML = materialChoices(checked)
+  $('#scope').onchange?.()
+}
+
 function compose(bound, items, goal) {
   let goals = bound
     ? [
@@ -173,57 +188,12 @@ function compose(bound, items, goal) {
       ? ''
       : `<details id="scope"><summary>授权材料 · <span id="scopeCount"></span></summary>
  <label><input type="checkbox" id="whole">本轮授权整个个人库</label>
- ${lib.items
-   .filter((i) => i.active !== false)
-   .map(
-     (i) =>
-       `<label><input type="checkbox" class="scope" value="${i.id}" ${items.includes(i.id) ? 'checked' : ''}>${esc(i.title)}</label>`,
-   )
-   .join('')}</details>`
+ <div id="materialChoices">${materialChoices(new Set(items))}</div></details>`
   }
  <small id="publicQuery" hidden>问题将作为公开检索词发送至 arXiv。请勿填写私人内容。</small>
- <textarea id="question" placeholder="输入问题或研究目标…"></textarea>
- <div class="row">${modelSelect()}<select aria-label="任务类型" id="goal">${options(goals, goal)}</select>${btn('send', '发送', 'primary', 'send')}</div></div>`
-}
-function tether(a) {
-  let svg = $('#connector'),
-    line = $('#connector line'),
-    r = range(a)
-  if (!r || !dialog.open) {
-    svg.style.display = 'none'
-    return
-  }
-  let origin = r.getBoundingClientRect(),
-    box = dialog.getBoundingClientRect()
-  svg.style.display = 'block'
-  line.setAttribute('x1', origin.left + origin.width / 2)
-  line.setAttribute('y1', origin.top + origin.height / 2)
-  line.setAttribute('x2', box.left + box.width / 2)
-  line.setAttribute('y2', box.top + box.height / 2)
-}
-function floatBy(a) {
-  let r = range(a),
-    handle = $('.modal-head')
-  if (!r) return
-  let origin = r.getBoundingClientRect()
-  function move(x, y) {
-    dialog.style.margin = '0'
-    dialog.style.left = Math.max(4, Math.min(innerWidth - dialog.offsetWidth - 4, x)) + 'px'
-    dialog.style.top = Math.max(4, Math.min(innerHeight - dialog.offsetHeight - 4, y)) + 'px'
-    tether(a)
-  }
-  move(
-    dialog.style.left ? dialog.offsetLeft : innerWidth - dialog.offsetWidth - 36,
-    dialog.style.top ? dialog.offsetTop : origin.top - 35,
-  )
-  handle.onpointerdown = (e) => {
-    if (e.target.closest('button') || !dialog.classList.contains('floating')) return
-    let x = e.clientX - dialog.offsetLeft,
-      y = e.clientY - dialog.offsetTop
-    handle.setPointerCapture(e.pointerId)
-    handle.onpointermove = (e) => move(e.clientX - x, e.clientY - y)
-    handle.onlostpointercapture = () => (handle.onpointermove = null)
-  }
+ <textarea id="question" aria-label="问题或研究目标" placeholder="输入问题或研究目标…"></textarea>
+ <small id="scopePrompt" role="status" hidden>先选择至少一篇参考文献。</small>
+ <div class="row">${modelSelect() + selectField('goal', '任务类型', goals, goal) + btn('send', '发送', 'primary', 'send')}</div></div>`
 }
 let activeStream
 function stopWatching() {
@@ -242,7 +212,7 @@ function progressHtml() {
 function watchReply(id, message, current, reload, scroll) {
   const source = new EventSource(`/api/chats/${id}/messages/${message}/stream`)
   activeStream = source
-  let text = ''
+  let text = '', frame = 0
   const listening = () => current() && activeStream === source
   source.addEventListener('progress', (event) => {
     if (!listening()) return
@@ -258,8 +228,14 @@ function watchReply(id, message, current, reload, scroll) {
     text += update.delta
     const [approach, answer] = splitApproach(text)
     $('#publicSummary').textContent = approach || update.summary
-    if (update.delta) $('#liveText').innerHTML = answerHtml(answer)
-    if (follow) scroll.scrollTop = scroll.scrollHeight
+    if (update.delta) {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => {
+        if (!listening()) return
+        $('#liveText').innerHTML = answerHtml(answer)
+        if (follow) scroll.scrollTop = scroll.scrollHeight
+      })
+    }
   })
   function settle(delay) {
     if (!listening()) return
@@ -272,158 +248,344 @@ function watchReply(id, message, current, reload, scroll) {
   source.onerror = () => settle(1000)
 }
 
-function assistantLayout(list, id, history, composer) {
-  const active = list.find((c) => c.id === id)
-  const threads = list
-    .map(
-      (c) => `<button data-chat="${c.id}" aria-current="${c.id === id}" title="${esc(c.title)}">
-    ${icon(c.kind === 'SELECTION' ? 'mark' : 'comment')}<span>${esc(c.title)}</span>${c.running ? '<i aria-label="生成中"></i>' : ''}</button>`,
-    )
-    .join('')
-  return `<section class="assistant-layout">
-    <div class="thread-panel" id="threads">
-      <div class="row between">${glyph('backHome', 'back', '返回文献列表')}<b>研究助手</b>${glyph('hideThreads', 'close', '关闭会话列表')}</div>
-      ${btn('newChat', '新对话', 'secondary', 'edit')}
-      <div class="thread-search">${icon('search')}${field('threadQuery', '搜索会话', 'search')}</div>
-      <small>最近对话</small>
-      <div id="threadList">${threads}<small id="noThreads" ${threads ? 'hidden' : ''}>暂无对话</small></div>
-    </div>
-    <div class="chat-body">
-      <div class="chat-heading">${glyph('toggleThreads', 'menu', '切换会话列表')}<b>${esc(active?.title || '新对话')}</b>${glyph('quickChat', 'edit', '新对话')}</div>
-      <div class="thread-scroll"><div class="dialogue">${history}</div></div>
-      <div class="composer-dock">${composer}</div>
-    </div>
-  </section>`
+function chatTitle(c) {
+  const first = (c.first_question || c.title || '新对话').replace(/\s+/g, ' ').trim()
+  if (!c.renamed_title && c.locator && first.startsWith('请解释选中内容的含义')) {
+    const excerpt = JSON.parse(c.locator).quote?.replace(/\s+/g, ' ').trim()
+    if (excerpt) return excerpt
+  }
+  return c.renamed_title || first.match(/^.+?(?:[。！？!?]|\.(?=\s))/)?.[0] || first
 }
 
 let chatRequest = 0
-async function chat(id, items = [], goal = 'CHAT', a = null, inPage = false) {
+let assistantChats = []
+let assistantSelection
+let assistantId
+
+function showAssistant(open) {
+  const panel = $('#assistantPanel')
+  const toggle = $('#assistantToggle')
+  const changed = panel.hidden === open
+  const pos = changed && readingPosition()
+  panel.hidden = !open
+  document.body.classList.toggle('assistant-open', open)
+  if (open && changed) {
+    makeReaderRoom('assistant')
+    if ($('#translationPreview')) $('#translationPreview').hidden = true
+  }
+  toggle.setAttribute('aria-expanded', String(open))
+  toggle.title = open ? '收起研究助手' : '打开研究助手'
+  toggle.setAttribute('aria-label', toggle.title)
+  toggle.querySelector('span').textContent = open ? '收起助手' : '研究助手'
+  if (pos) restorePosition(pos)
+}
+
+function syncAssistantPage() {
+  syncMaterials()
+  const filter = $('#threadMode')
+  if (!filter) return
+  filter.value = main.dataset.page === 'last' ? 'paper' : 'all'
+  refreshChatHistory()
+}
+
+function closeAssistant() {
+  showAssistant(false)
+  $('#assistantToggle').focus()
+}
+
+function resetAssistant() {
   stopWatching()
-  let token = ++chatRequest
-  let wasOpen = !inPage && dialog.open
-  let list = await api('chats'),
-    d = id ? await api('chats/' + id) : null
-  if (token !== chatRequest || !user || (wasOpen && !dialog.open)) return
-  let ref = d?.refs.find((r) => !r.message),
-    bound = !!a || !!ref
+  assistantChats = []
+  assistantId = assistantSelection = null
+  $('#assistantPanel').replaceChildren()
+  closeAssistant()
+  $('#assistantToggle').classList.remove('busy')
+}
+
+function toggleAssistant() {
+  const panel = $('#assistantPanel')
+  if (!panel.hidden) return closeAssistant()
+  if (!panel.hasChildNodes()) return chat(globalChat || null)
+  showAssistant(true)
+  refreshChatHistory()
+  $('#toggleThreads')?.focus()
+}
+
+function refreshChatHistory() {
+  const panel = $('#threadList')
+  if (!panel || $('#assistantHistory').hidden) return
+  const term = val('threadQuery').toLowerCase()
+  const currentItem = main.dataset.page === 'last' ? lastItem : null
+  const filter = $('#threadMode')
+  filter.querySelector('[value="paper"]').disabled = currentItem === null
+  if (currentItem === null && filter.value === 'paper') filter.value = 'all'
+  const mode = filter.value
+  const rows = assistantChats.filter((c) => {
+    if (Boolean(c.archived) !== (mode === 'archived')) return false
+    const related = typeof c.related_items === 'string' ? JSON.parse(c.related_items) : c.related_items
+    if (mode === 'paper' && c.item !== currentItem && !related?.includes(currentItem)) return false
+    if (mode === 'global' && c.kind !== 'GLOBAL') return false
+    if (mode === 'selection' && c.kind !== 'SELECTION') return false
+    const a = c.locator ? JSON.parse(c.locator) : null
+    return !term || [c.renamed_title, c.title, c.first_question, c.paper_title, a?.quote,
+      c.chapter_title, currentItem !== null && c.item === currentItem && chapterTitleFor(a)].some((s) => s && String(s).toLowerCase().includes(term))
+  })
+  panel.innerHTML = rows.map((c) => {
+    const a = c.locator ? JSON.parse(c.locator) : null
+    const chapter = (currentItem !== null && c.item === currentItem && chapterTitleFor(a)) || c.chapter_title
+    const position = anchorPositionLabel(a, chapter)
+    const date = c.activity ? new Date(c.activity).toLocaleString('zh-CN', {
+      month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit',
+    }) : ''
+    const meta = [position || '全局', c.item !== currentItem && c.paper_title].filter(Boolean).join(' · ')
+    const title = chatTitle(c)
+    const chars = Array.from(title)
+    const shortTitle = chars.length > 24 ? chars.slice(0, 24).join('') + '…' : title
+    return `<div class="assistant-history-row">
+      <button type="button" data-chat="${c.id}" aria-current="${c.id === assistantId}" title="${esc(title)}">
+        <strong>${c.pinned ? icon('pinned') : ''}${esc(shortTitle)}</strong><small class="thread-meta"><span title="${esc(meta)}">${esc(meta)}</span>
+          <time>${c.running ? '生成中' : esc(date)}</time></small>
+      </button>
+      <details class="popup"><summary aria-label="管理会话">${icon('more')}</summary>
+        <div>${btn('renameChat' + c.id, '重命名', 'subtle')}
+        ${btn('pinChat' + c.id, c.pinned ? '取消置顶' : '置顶', 'subtle')}
+        ${btn('archiveChat' + c.id, c.archived ? '取消归档' : '归档', 'subtle')}</div>
+      </details></div>`
+  }).join('') || '<p class="assistant-empty">没有匹配的对话</p>'
+  for (const c of rows) {
+    panel.querySelector(`[data-chat="${c.id}"]`).onclick = () => {
+      $('#toggleThreads').click()
+      chat(c.id)
+    }
+    async function save(change) {
+      await api('chats/' + c.id, change, 'PATCH')
+      const chats = await api('chats')
+      if (!panel.isConnected) return
+      assistantChats = chats
+      if (change.title && main.dataset.page === 'last') {
+        const mark = book.chats.find((entry) => entry.id === c.id)
+        if (mark) {
+          mark.title = change.title
+          sidebar()
+          paint()
+        }
+      }
+      if (c.id === assistantId && change.title) {
+        $('#assistantTitle').textContent = change.title
+        $('#assistantTitle').title = change.title
+      }
+      refreshChatHistory()
+    }
+    bind('renameChat' + c.id, () => {
+      show(`<form id="renameAssistant" class="stack"><label>会话名称
+        <input id="assistantName" maxlength="80" required value="${esc([...chatTitle(c)].slice(0, 80).join(''))}"></label>
+        <button class="primary">保存</button></form>`, '重命名会话')
+      $('#renameAssistant').onsubmit = async (event) => {
+        event.preventDefault()
+        await save({ title: val('assistantName') })
+        dialog.close()
+      }
+    })
+    bind('pinChat' + c.id, () => save({ pinned: !c.pinned }))
+    bind('archiveChat' + c.id, () => save({ archived: !c.archived }))
+  }
+}
+
+function anchorPositionLabel(a, chapter) {
+  if (!a) return ''
+  if (a.fmt !== 'PDF') return chapter || '原文选区'
+  return [chapter, '第 ' + (a.block + 1) + ' 页'].filter(Boolean).join(' · ')
+}
+
+function bindChatHistory(panel, historyState) {
+  bind('toggleThreads', () => {
+    const historyPanel = $('#assistantHistory')
+    historyPanel.hidden = !historyPanel.hidden
+    panel.classList.toggle('show-history', !historyPanel.hidden)
+    if (historyPanel.hidden) $('#toggleThreads').focus()
+    $('#toggleThreads').setAttribute('aria-expanded', String(!historyPanel.hidden))
+    if (!historyPanel.hidden) {
+      refreshChatHistory()
+      $('#threadQuery').focus()
+    }
+  })
+  $('#toggleThreads').setAttribute('aria-expanded', 'false')
+  $('#toggleThreads').setAttribute('aria-controls', 'assistantHistory')
+  $('#threadQuery').oninput = refreshChatHistory
+  $('#threadMode').onchange = refreshChatHistory
+  if (historyState) {
+    $('#threadMode').value = historyState.filter
+    $('#threadQuery').value = historyState.query
+    $('#toggleThreads').click()
+    $('#threadList').scrollTop = historyState.scrollTop
+  }
+}
+
+function bindComposer(locator, followup) {
+  const input = $('#question')
+  if (!input) return
+  const scope = $('#scope')
+  let previous = '',
+    draft = ''
+  function updateComposer() {
+    const discovery = val('goal') === 'DISCOVER'
+    let count = 0
+    if (scope) {
+      scope.hidden = discovery
+      const entire = $('#whole').checked
+      const choices = all('.scope')
+      choices.forEach((e) => (e.disabled = entire))
+      const checked = choices.filter((e) => entire || e.checked)
+      count = checked.length
+      $('#scopeCount').textContent = entire ? '全部文献' : count ? count + ' 篇' : '未选择'
+      $('#scopeCount').title = checked
+        .map((e) => e.parentElement.textContent)
+        .join('\n')
+    }
+    $('#publicQuery').hidden = !discovery
+    // Never copy a private draft into a public search.
+    if (discovery !== (input.dataset.public === 'true')) {
+      const old = input.value
+      input.value = draft
+      draft = old
+      input.dataset.public = String(discovery)
+    }
+    input.placeholder = discovery
+      ? '输入公开检索关键词，例如 graph neural networks'
+      : '输入问题或研究目标…'
+    if (!discovery && (!input.value || input.value === previous)) {
+      previous = suggestedQuestion(val('goal'), locator, count, followup)
+      input.value = previous
+      input.defaultValue = previous
+    }
+    const needsMaterial = ['ANALYZE', 'RECOMMEND'].includes(val('goal')) && !count
+    $('#send').disabled = needsMaterial
+    $('#scopePrompt').hidden = !needsMaterial
+    if (needsMaterial) $('#scopePrompt').textContent = $('.scope')
+      ? '请在上方勾选至少一篇文献。' : '请先在文献库中添加论文。'
+    if (needsMaterial && scope) scope.open = true
+  }
+  if (scope) scope.onchange = updateComposer
+  $('#goal').onchange = updateComposer
+  updateComposer()
+  input.onfocus = () => {
+    if (input.value === input.defaultValue) input.select()
+  }
+  input.onkeydown = (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+      e.preventDefault()
+      if (input.value.trim()) $('#send').click()
+    }
+  }
+  input.oninput = () => {
+    input.style.height = 'auto'
+    input.style.height = Math.min(180, input.scrollHeight + 2) + 'px'
+  }
+}
+
+async function chat(id, items = [], goal = 'CHAT', a = null, item = a ? lastItem : null, background = false) {
+  const token = ++chatRequest
+  const sourceBook = a ? book : null
+  const panel = $('#assistantPanel')
+  if (!background) showAssistant(true)
+  if (!panel.hasChildNodes()) {
+    panel.innerHTML = `<div class="assistant-bar"><strong>研究助手</strong>${glyph('closeAssistant','minimize','收起研究助手')}</div>
+      <p class="assistant-empty" role="status">正在加载对话…</p>`
+    bind('closeAssistant', closeAssistant)
+  }
+  let list, d
+  try {
+    [list, d] = await Promise.all([api('chats'), id ? api('chats/' + id) : null])
+  } catch (error) {
+    if (token === chatRequest && user) {
+      if (!panel.querySelector('.thread-scroll')) {
+        panel.querySelector('.assistant-empty').outerHTML = `<p class="assistant-empty" role="alert">${esc(error.message)}
+          ${btn('retryAssistant', '重试', 'secondary')}</p>`
+        bind('retryAssistant', () => chat(id, items, goal, a, item))
+      } else notify(error.message)
+    }
+    return
+  }
+  if (token !== chatRequest || !user) return
+  stopWatching()
+  assistantChats = list
+  assistantId = id
+  const ref = d?.refs.find((r) => !r.message)
+  const bound = !!a || !!ref
   if (!bound) globalChat = id
-  let running = d?.messages.find((m) => ['NEW', 'RUNNING'].includes(m.reply_status))
-  let locator = a || (ref ? JSON.parse(ref.locator) : null)
-  let floating = !inPage && bound && $('.page') && (!ref || ref.item === lastItem) && range(locator)
-  let html = inPage
-    ? ''
-    : `<div class="row chatbar">${btn('newChat', '新对话', 'subtle', 'add')}<select aria-label="历史对话" id="past">${options([['', '历史对话'], ...list.map((x) => [x.id, (x.kind === 'GLOBAL' ? '全局' : '选区') + ' · ' + x.title])], id)}</select></div>`
-  if (locator?.region)
-    html +=
-      '<small>图像区域 · 仅支持启用视觉输入的模型。' +
-      (locator.fmt === 'PDF' ? '发送区域图像和页码。' : '图片和当前对象的文字将一并发送。') +
-      '</small>'
-  else if (locator && ['figure', 'page'].includes(locator.kind))
-    html += '<small>当前仅使用提取文字。需要识别图像时，请使用框选功能。</small>'
-  if (bound)
-    html += `<blockquote>${locator.region && locator.fmt === 'PDF' ? '第 ' + (locator.block + 1) + ' 页起 · ' + locator.region.pages + ' 页选区' : quoteHtml(locator)}</blockquote>${ref ? (ref.item ? btn('origin', '回到原文', 'link', 'back') : '原文已失效') : ''}`
-  const empty = `<div class="hint">${icon('chat')}<h2>${inPage ? '想探讨什么问题？' : '研究助手'}</h2><p>只读取本轮授权的文献</p></div>`
-  html += `<div class="messages">${d ? d.messages.map((m) => renderMessage(m, d)).join('') + (running ? progressHtml() : '') + taskDetails(d) : bound ? '' : empty}</div>`
-  const composer = running
-    ? btn('stopReply', '停止生成', 'secondary', 'stop')
-    : !ref || ref.item
-      ? compose(bound, items, goal)
-      : ''
-  if (!floating) {
-    dialog.removeAttribute('style')
-    $('#connector').style.display = 'none'
+  assistantSelection = a ? { anchor: a, item, goal } : null
+  const running = d?.messages.find((m) => ['NEW', 'RUNNING'].includes(m.reply_status))
+  const locator = a || (ref ? JSON.parse(ref.locator) : null)
+  const sourceItem = ref ? ref.item : item
+  const chapter = (sourceItem === lastItem && main.dataset.page === 'last' && chapterTitleFor(locator)) || ref?.chapter_title
+  const position = anchorPositionLabel(locator, chapter)
+  const locatorSummary = locator?.region && locator.fmt === 'PDF'
+    ? locator.region.pages + ' 页框选'
+    : quoteHtml(locator || { quote: '', kind: '' })
+  const heading = d ? chatTitle(list.find((c) => c.id === id) || d.chat)
+    : bound ? '选区问答' : goal === 'ANALYZE' ? '论文分析' : '研究助手'
+  const reader = main.dataset.page === 'last'
+  const sameView = id != null && panel.querySelector('.thread-scroll') && panel.dataset.currentChat === String(id)
+  const previousScroll = sameView ? panel.querySelector('.thread-scroll') : null
+  const preserveScroll = previousScroll && previousScroll.scrollHeight - previousScroll.scrollTop - previousScroll.clientHeight >= 100
+  const scrollTop = previousScroll?.scrollTop || 0
+  if (locator && $('#tools')) $('#tools').hidden = true
+  const historyState = sameView && panel.classList.contains('show-history') && {
+    filter: val('threadMode'),
+    query: $('#threadQuery').value,
+    scrollTop: $('#threadList').scrollTop,
   }
-  if (inPage) {
-    if (main.dataset.page !== 'chat') {
-      compactBeforeAssistant = document.body.classList.contains('compact')
-      document.body.classList.add('compact')
-    }
-    page(assistantLayout(list, id, html, composer), 'chat')
-    history.replaceState(null, '', '/?chat=' + (id || ''))
-    document.title = (d?.chat.title || '研究助手') + ' · PaperReader'
-  } else {
-    show(html + composer, bound ? '选区问答' : '研究助手', floating ? 'floating' : 'wide')
-  }
-  const isCurrent = () =>
-    token === chatRequest && (inPage ? main.dataset.page === 'chat' : dialog.open)
-  const continueChat = (next) => chat(next, [], 'CHAT', null, inPage)
-  if (floating) floatBy(locator)
+  panel.classList.remove('show-history')
+  panel.dataset.currentChat = String(id)
+  panel.innerHTML = `
+    <div class="assistant-header">
+      <div class="assistant-bar">
+        <span class="assistant-symbol">${icon('assistant')}</span>
+        <strong id="assistantTitle" title="${esc(heading)}">${esc(heading)}</strong>
+        ${glyph('toggleThreads', 'recent', '历史对话')}
+        ${glyph('newChat', 'edit', '新对话')}
+        ${glyph('closeAssistant', 'minimize', '收起研究助手')}
+      </div>
+      ${locator ? `<div class="assistant-origin">
+        <details><summary>${esc([position, ref?.title || sourceBook?.paper.title].filter(Boolean).join(' · ') || '当前选区')}</summary>
+        <blockquote>${locatorSummary}</blockquote>
+        ${locator.region ? '<small>图像区域仅支持启用视觉输入的模型。</small>' : ''}
+        </details>
+        ${sourceItem ? btn('origin', '回到原文', 'link', 'back') : '<small>原文已失效</small>'}
+      </div>` : ''}
+    </div>
+    <section id="assistantHistory" aria-label="历史对话" hidden>
+      <div class="assistant-filter">${field('threadQuery', '搜索会话', 'search')}
+        ${selectField('threadMode', '会话范围', [
+          ['paper', '本篇'], ['all', '全部'], ['global', '全局'], ['selection', '选区'], ['archived', '归档'],
+        ], reader ? 'paper' : 'all')}
+      </div>
+      <div id="threadList"></div>
+    </section>
+    <div class="thread-scroll" tabindex="0" aria-label="对话消息"><div class="dialogue">
+      <div class="messages">${d ? d.messages.map((m) => renderMessage(m, d)).join('') + (running ? progressHtml() : '') + taskDetails(d)
+        : bound ? '' : '<div class="hint"><h2>想探讨什么问题？</h2><p>只读取本轮授权的文献</p></div>'}</div>
+    </div></div>
+    <footer class="composer-dock">${running ? btn('stopReply', '停止生成', 'secondary', 'stop')
+      : !ref || ref.item ? compose(bound, items, goal) : ''}</footer>`
+  $('#assistantToggle').classList.toggle('busy', !!running)
+  const isCurrent = () => token === chatRequest && !!user
+  const continueChat = (next) => chat(next, [], 'CHAT', null, null, panel.hidden)
+  if (new URL(location.href).searchParams.has('chat')) history.replaceState(null, '', '/?chat=' + (id || ''))
+  bind('closeAssistant', closeAssistant)
+  bindChatHistory(panel, historyState)
   if ($('#model') && $('#readerModel') && bound) $('#model').value = val('readerModel')
-  if ($('#question')) {
-    const field = $('#question'),
-      scope = $('#scope')
-    let previous = '',
-      draft = ''
-    function updateComposer() {
-      const discovery = val('goal') === 'DISCOVER'
-      let count = 0
-      if (scope) {
-        scope.hidden = discovery
-        const entire = $('#whole').checked
-        all('.scope').forEach((e) => (e.disabled = entire))
-        const checked = all('.scope:checked')
-        count = entire ? all('.scope').length : checked.length
-        $('#scopeCount').textContent = entire ? '全部文献' : count ? count + ' 篇' : '未选择'
-        $('#scopeCount').title = (entire ? all('.scope') : checked)
-          .map((e) => e.parentElement.textContent)
-          .join('\n')
-      }
-      $('#publicQuery').hidden = !discovery
-      // Never copy a private draft into a public search.
-      if (discovery !== (field.dataset.public === 'true')) {
-        const old = field.value
-        field.value = draft
-        draft = old
-        field.dataset.public = String(discovery)
-      }
-      field.placeholder = discovery
-        ? '输入公开检索关键词，例如 graph neural networks'
-        : '输入问题或研究目标…'
-      if (!discovery && (!field.value || field.value === previous)) {
-        previous = suggestedQuestion(val('goal'), locator, count, !!id)
-        field.value = previous
-        field.defaultValue = previous
-      }
-      $('#send').disabled = ['ANALYZE', 'RECOMMEND'].includes(val('goal')) && !count
-    }
-    if (scope) scope.onchange = updateComposer
-    $('#goal').onchange = updateComposer
-    updateComposer()
-  }
-  if (inPage) {
-    const layout = $('.assistant-layout')
-    bind('toggleThreads', () => layout.classList.toggle('switch-threads'))
-    bind('hideThreads', () => layout.classList.remove('switch-threads'))
-    bind('quickChat', () => continueChat(null))
-    const threads = all('[data-chat]')
-    threads.forEach((button) => (button.onclick = () => continueChat(+button.dataset.chat)))
-    $('#threadQuery').oninput = () => {
-      const query = val('threadQuery').toLowerCase()
-      threads.forEach((b) => (b.hidden = !b.title.toLowerCase().includes(query)))
-      $('#noThreads').hidden = threads.some((b) => !b.hidden)
-    }
-    $('#threadList [aria-current=true]')?.scrollIntoView({ block: 'nearest' })
-  } else $('#past').onchange = (e) => continueChat(+e.target.value || null)
-  if ($('#question')) {
-    const input = $('#question')
-    input.onfocus = () => {
-      if (input.value === input.defaultValue) input.select()
-    }
-    input.onkeydown = (e) => {
-      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
-        e.preventDefault()
-        if (input.value.trim()) $('#send').click()
-      }
-    }
-    input.oninput = () => {
-      input.style.height = 'auto'
-      input.style.height = Math.min(180, input.scrollHeight + 2) + 'px'
-    }
-  }
-  bind('newChat', () => continueChat(null))
+  bindComposer(locator, !!id)
+  bind('newChat', () => {
+    const draft = main.dataset.page === 'last' && assistantSelection?.item === lastItem &&
+      assistantSelection.anchor.hash === book.view.hash ? assistantSelection : null
+    return chat(null, [], draft?.goal || 'CHAT', draft?.anchor || null)
+  })
   bind('origin', async () => {
-    await read(ref.item, locator.fmt)
-    jump(locator)
+    if (main.dataset.page !== 'last' || lastItem !== sourceItem || book.view.fmt !== locator.fmt)
+      await read(sourceItem, locator.fmt)
+    if (matchMedia('(max-width: 1000px)').matches) closeAssistant()
+    await jump(locator)
   })
   for (let r of d?.refs || []) bind('ref' + r.id, () => read(r.item))
   all('.external').forEach(
@@ -454,8 +616,9 @@ async function chat(id, items = [], goal = 'CHAT', a = null, inPage = false) {
     try {
       let next = await api('ask', {
         chat: id,
-        item: a ? lastItem : null,
+        item,
         anchor: a,
+        chapter: a ? chapter || chapterTitleFor(a) || null : null,
         question,
         goal: val('goal'),
         items:
@@ -466,7 +629,7 @@ async function chat(id, items = [], goal = 'CHAT', a = null, inPage = false) {
         model: modelId('model'),
       })
       if (!isCurrent()) return
-      if (a && $('.page')) {
+      if (a && book === sourceBook && main.dataset.page === 'last' && lastItem === item) {
         book.chats.push({ id: next, locator: JSON.stringify(a), title: question })
         sidebar()
         paint()
@@ -477,7 +640,8 @@ async function chat(id, items = [], goal = 'CHAT', a = null, inPage = false) {
       b.querySelector('span').textContent = '发送'
     }
   })
-  const scroll = inPage ? $('.thread-scroll') : dialog
-  scroll.scrollTop = scroll.scrollHeight
+  const scroll = panel.querySelector('.thread-scroll')
+  scroll.scrollTop = preserveScroll ? scrollTop : scroll.scrollHeight
   if (running) watchReply(id, running.id, isCurrent, continueChat, scroll)
+  if (!panel.hidden && !running && !sameView) $('#toggleThreads').focus({ preventScroll: true })
 }
