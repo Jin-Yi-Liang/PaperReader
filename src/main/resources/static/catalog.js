@@ -476,10 +476,13 @@ async function renderTrash(target, seq) {
   $('#batch').hidden = true
   target.innerHTML = `<div class="trash-list"><div class="row between"><p>文献可在移入后的 30 天内恢复。</p>
     ${rows.length ? btn('emptyTrash', '清空最近删除', 'danger', 'bin') : ''}</div>
-    ${rows.map((row) => `<div class="trash-row"><div><strong>${esc(row.title)}</strong>
+    ${rows.map((row) => {
+      const title = mathTitle(row.title)
+      return `<div class="trash-row"><div><strong>${title.html}</strong>
       <small>移入日期 ${esc(row.deleted_at?.slice(0, 10))}</small></div>
       ${btn('restoreItem' + row.id, '恢复', 'secondary')}
-      ${glyph('forgetItem' + row.id, 'bin', '从最近删除中移除 ' + row.title)}</div>`).join('')
+      ${glyph('forgetItem' + row.id, 'bin', '从最近删除中移除 ' + title.text)}</div>`
+    }).join('')
       || '<p class="empty">最近删除为空</p>'}</div>`
   async function change(item, restore) {
     await api('items/trash', { item, restore })
@@ -580,6 +583,8 @@ function confirmTrashItems(items) {
 const rowKey = (i) => i.id || 'paper' + i.paper
 function entry(i) {
   const key = rowKey(i)
+  const title = mathTitle(i.title)
+  const prefix = i.active === false ? '[已下架] ' : ''
   const tags = lib.tagsOf
     .filter((t) => t.item === i.id)
     .map((t) => `<span class="badge">${esc(lib.tags.find((x) => x.id === t.tag)?.name)}</span>`)
@@ -597,8 +602,9 @@ function entry(i) {
     .filter(Boolean)
     .join('   ·   ')
   return `<div class="paper-row">
-    ${i.id ? `<input type="checkbox" class="pick" aria-label="选择 ${esc(i.title)}" value="${i.id}">` : '<span></span>'}
-    <div class="row-title" title="${esc(i.title)}" ${i.id ? 'draggable="true" data-drag-item="' + i.id + '"' : ''}>${icon('file')}<div>${btn('open' + key, (i.active === false ? '[已下架] ' : '') + i.title, 'title')}
+    ${i.id ? `<input type="checkbox" class="pick" aria-label="选择 ${esc(title.text)}" value="${i.id}">` : '<span></span>'}
+    <div class="row-title" title="${esc(title.text)}" ${i.id ? 'draggable="true" data-drag-item="' + i.id + '"' : ''}>${icon('file')}<div>
+    <button id="open${key}" class="title" aria-label="${prefix}${esc(title.text)}"><span>${prefix}${title.html}</span></button>
     <div class="origin">${esc(source)}</div></div></div>
     <span class="authors" title="${esc(i.authors)}">${esc(byline || '—')}</span>
     <div class="tags">${tags || '—'}</div>
@@ -674,7 +680,7 @@ async function renderItems(refresh = false) {
 }
 function admin(i) {
   show(
-    `<p>${esc(i.title)}</p><label>操作原因${field('reason', '记录在审计日志中')}</label>
+    `<p>${mathProse(i.title, true)}</p><label>操作原因${field('reason', '记录在审计日志中')}</label>
  <div class="row entry">${field('newTitle', '新标题') + btn('EDIT', '修改标题')}</div>
  ${i.arxiv ? '<div class="row entry"><input type="file" accept="application/pdf" id="replacement">' + btn('REPLACE', '替换同版本 PDF') + '</div>' : ''}
  <div class="row between inset">${btn(i.active ? 'DISABLE' : 'ENABLE', i.active ? '下架' : '上架') + btn('DELETE', '预览永久删除', 'danger', 'bin')}</div><div id="impact"></div>`,

@@ -71,6 +71,34 @@ def check_reader_math(page):
         fixture.evaluate("el => el.remove()")
 
 
+def check_catalog_math(page):
+    page.evaluate(r"""async () => {
+        const root = document.createElement('div')
+        root.id = 'catalog-fixture'
+        const title = 'The $\\mathbf{Y}$-Combinator with $\\lambda$ & <i>'
+        root.innerHTML = entry({id: 991, title}) +
+            entry({paper: 992, title: 'Cost $5 and $10', active: false})
+        document.body.append(root)
+        await document.fonts.ready
+    }""")
+    fixture = page.locator("#catalog-fixture")
+    try:
+        label = "The Y-Combinator with λ & <i>"
+        button = fixture.locator("#open991")
+        expect(button).to_have_accessible_name(label)
+        expect(fixture.locator(".row-title").first).to_have_attribute("title", label)
+        expect(fixture.locator(".pick")).to_have_accessible_name("选择 " + label)
+        expect(button.locator("i")).to_have_count(0)
+        expect(fixture.locator("#openpaper992")).to_have_text("[已下架] Cost $5 and $10")
+        for view in ("", "cards"):
+            fixture.evaluate("(el, view) => el.className = view", view)
+            expect(button.locator(".katex-html")).to_have_text(["Y", "λ"])
+            assert button.evaluate("""el => [...el.querySelectorAll('.katex, .katex span')]
+                .every(n => getComputedStyle(n).webkitLineClamp === 'none')""")
+    finally:
+        fixture.evaluate("el => el.remove()")
+
+
 def check_structured_reader(page):
     page.evaluate(r"""async () => {
         const tex = '\\addcontentsline{lla}{section}{a{b}}\\mathds{1}'
@@ -222,6 +250,7 @@ def run(browser):
     click("#signin")
     expect(node("#catalogTitle")).to_have_text("最近阅读")
     expect(node("#count")).to_have_text("0 篇")
+    check_catalog_math(page)
     click("#sortMenu summary")
     expect(node("#sortMenu button")).to_have_count(6)
     expect(node('#sortMenu [aria-pressed="true"]')).to_have_text("最近阅读")
@@ -597,25 +626,28 @@ def run(browser):
     expect(node("#translationPreview")).to_be_visible()
     click("#replaceHere")
     expect(node("#text0")).to_be_hidden()
-    click("#block0 .toggle-translation")
+    expect(node("#readerMode, #mode, #toggleTranslations, .toggle-translation")).to_have_count(0)
+    picker = node("#block0 .translation-place")
+    node("#larger").hover()
+    expect(picker).to_have_css("opacity", "0")
+    node("#block0 .inline").hover()
+    expect(picker).to_have_css("opacity", "1")
+    picker.select_option("ORIGINAL")
     expect(node("#text0")).to_be_visible()
     expect(node("#block0 .inline")).to_have_count(0)
-    click("#block0 .toggle-translation")
+    node("#text0").hover()
+    picker.select_option("RESUME")
     expect(node("#text0")).to_be_hidden()
-    click("#toggleTranslations")
-    expect(node("#readerMode")).to_have_value("ORIGINAL")
-    expect(node("#text0")).to_be_visible()
-    click("#toggleTranslations")
-    expect(node("#text0")).to_be_hidden()
-    page.select_option("#block0 .translation-place", "APPEND")
+    node("#block0 .inline").hover()
+    picker.select_option("APPEND")
     expect(node("#text0")).to_be_visible()
     expect(node("#block0 .inline")).to_contain_text("mock test")
-    page.select_option("#readerMode", "SIDE")
-    expect(node("#mode")).to_have_value("SIDE")
+    node("#block0 .inline").hover()
+    picker.select_option("SIDE")
     expect(node("#block0 .inline")).to_have_count(0)
     expect(node("#translations details")).to_have_count(1)
-    check_picker("#mode")
-    page.select_option("#mode", "APPEND")
+    node("#translations .translation").hover()
+    page.select_option("#translations .translation-place", "APPEND")
     expect(node("#text0")).to_be_visible()
     page.evaluate("""() => {
       const a=document.querySelector('#text0').firstChild,b=document.querySelector('#text1').firstChild
@@ -636,14 +668,11 @@ def run(browser):
     expect(destination).to_be_in_viewport()
     click("#returnReference")
     expect(translated_ref).to_be_in_viewport()
-    click("#toggleTranslations")
-    expect(node(".page .inline")).to_have_count(0)
     page.reload(wait_until="domcontentloaded")
-    expect(node("#readerMode")).to_have_value("ORIGINAL")
-    click("#toggleTranslations")
-    expect(node("#readerMode")).to_have_value("MIXED")
     expect(translated_ref).to_be_visible()
-    click(f"#block{index} .toggle-translation")
+    expect(node("#block0 .inline")).to_be_visible()
+    node(f"#block{index} .inline").hover()
+    page.select_option(f"#block{index} .inline .translation-place", "ORIGINAL")
     expect(citation).to_be_visible()
     expect(node("#block0 .inline")).to_be_visible()
     page.remove_listener("request", count_translations)

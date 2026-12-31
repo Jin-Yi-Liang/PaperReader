@@ -839,7 +839,8 @@ time {
 .cards .paper-row > :first-child { grid-area: 1/1; margin-top: 4px; }
 .cards .paper-row .row-title { grid-area: 1/2/2/4; }
 .cards .row-title > svg { display: none; }
-.cards .title span {
+/* Clamp the title wrapper only. KaTeX positions its own nested spans. */
+.cards .title > span {
   display: -webkit-box;
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
@@ -1124,52 +1125,48 @@ summary {
   gap: 4px 16px;
   padding: 5px 8px;
 }
-#translationTools {
-  border-left: 1px solid var(--line);
-  padding-left: 12px;
-  gap: 6px;
-}
-#toggleTranslations {
-  padding: 4px 6px;
-  min-height: 28px;
-  color: var(--accent);
-}
-#readerMode, .translation-place {
+.translation-place {
   width: auto;
+  max-width: 100%;
   padding: 3px 7px;
-  min-height: 27px;
+  min-height: 26px;
   line-height: 1.4;
   border-radius: 6px;
   font-size: 12px;
   white-space: nowrap;
-}
-.translation-controls {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-right: 6px;
-  max-width: 100%;
-}
-.translation-controls small {
-  max-width: 9em;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.translation-controls .toggle-translation {
   color: var(--accent);
-  padding: 3px 5px;
-  font-size: 12px;
+  background: white;
 }
-.block-actions:has(.translation-controls) { opacity: 1; }
-#translations .translation-controls { display: flex; }
-@container (width < 460px) {
-  .reading-tools:has(#translationTools:not([hidden])) {
-    gap: 4px;
-    & .font-tools { gap: 1px; }
-    & .font-tools :is(b, span) { display: none; }
-    & #translationTools { padding-left: 4px; gap: 1px; }
+.inline.translation {
+  position: relative;
+}
+@media (hover: hover) and (pointer: fine) {
+  .translation-place {
+    opacity: 0;
+    pointer-events: none;
   }
+  .inline.translation > .translation-place:only-of-type {
+    position: absolute;
+    top: -12px;
+    right: 8px;
+    z-index: 1;
+    box-shadow: 0 1px 6px #29244115;
+  }
+  .inline:hover > .translation-place,
+  .block:hover > .block-actions > .translation-place,
+  #translations details:hover > .translation-place,
+  .translation-place:focus,
+  .translation-place:open {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+@media (hover: none), (pointer: coarse) {
+  .inline > .translation-place {
+    display: block;
+    margin: 6px 0 0 auto;
+  }
+  .block-actions:has(.translation-place) { opacity: 1; }
 }
 .pdfbar > div {
   gap: 4px;
@@ -1225,6 +1222,15 @@ aside {
   position: relative;
   overflow-wrap: anywhere;
   padding-bottom: 4px;
+}
+.paper-list-item {
+  display: grid;
+  grid-template-columns: fit-content(30%) minmax(0, 1fr);
+  align-items: start;
+  column-gap: 0.65em;
+}
+.paper-list-item > .block:first-child .block-actions {
+  display: none;
 }
 .block img {
   display: block;
@@ -1312,6 +1318,12 @@ aside {
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
+.paper-table .paper-scroll { margin: 0; }
+.paper-table .paper-table {
+  border: 0;
+  font-size: inherit;
+}
+.paper-table .paper-table :is(th, td) { padding: 0; }
 .paper-table .source-formula {
   white-space: nowrap;
 }
@@ -1319,8 +1331,9 @@ aside {
   padding: 0.36em 0.52em;
   font-weight: normal;
 }
-.paper-table thead,
-.paper-table:not(:has(> thead)) > tbody:first-of-type > tr:first-child {
+.paper-table > thead,
+.paper-table:not(.paper-table .paper-table, :has(> thead)) > tbody:first-of-type > tr:first-child:not(:has(> [colspan])),
+.paper-table:not(.paper-table .paper-table, :has(> thead)) > tbody:first-of-type > tr:first-child:has(> [colspan]) + tr {
   border-bottom: 1px solid currentColor;
   & > :is(td, th), & > tr > :is(td, th) {
     font-weight: bold;
@@ -1672,13 +1685,7 @@ blockquote {
   font-size: .85em;
   color: var(--soft);
 }
-#displayOptions {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: center;
-  gap: 12px;
-}
-#readerModel, #mode { width: 100%; }
+#readerModel { width: 100%; }
 .translation-status { display: grid; gap: 5px; }
 .translation-status:has(progress[hidden]):has(small:empty) { display: none; }
 #fullMeter {

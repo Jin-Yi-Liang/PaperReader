@@ -10,6 +10,72 @@ import sspu.jyl.paperreader.domain.InvalidInput;
 
 class ReadingTest {
   @Test
+  void inlineTabularUsesClassesAndKeepsTextAndOffsets() {
+    var table =
+        HtmlBlocks.extract(
+            """
+            <article><figure class="ltx_table"><span class="ltx_tabular">
+            <span class="ltx_tr"><span class="ltx_td"></span>
+            <span class="ltx_td ltx_colspan_2">Group</span></span>
+            <span class="ltx_tr"><span class="ltx_td ltx_rowspan_3">A</span>
+            <span class="ltx_td" style="--ltx-bg-color:#112233;"><math alttext="x"></math></span>
+            <span class="ltx_td ltx_colspan_99999">Z</span></span>
+            </span></figure></article>
+            """.getBytes(),
+            "https://arxiv.org/html/example").get(0);
+    assertEquals("Group A x Z", table.text());
+    assertEquals(8, table.formulas().get(0).start());
+    var grid = table.layout().get(0);
+    assertEquals("table", grid.type());
+    assertEquals(2, grid.children().size());
+    var header = grid.children().get(0).children();
+    assertEquals(0, header.get(0).end());
+    assertEquals(2, header.get(1).colspan());
+    var row = grid.children().get(1).children();
+    assertEquals(3, row.get(0).rowspan());
+    assertEquals("#112233", row.get(1).background());
+    assertEquals(0, row.get(2).colspan());
+  }
+
+  @Test
+  void standaloneDivTablesPreserveTheirOwnRowAndHeaderGroups() {
+    var block =
+        HtmlBlocks.extract(
+            """
+            <article><div class="ltx_tabular">
+            <div class="ltx_thead"><div class="ltx_tr"><div class="ltx_th">Key</div></div></div>
+            <div class="ltx_tbody"><div class="ltx_tr"><div class="ltx_td">Value</div></div></div>
+            </div></article>
+            """.getBytes(),
+            "https://arxiv.org/html/example").get(0);
+    assertEquals("table", block.kind());
+    var groups = block.layout().get(0).children();
+    assertEquals("thead", groups.get(0).type());
+    assertEquals("th", groups.get(0).children().get(0).children().get(0).type());
+    assertEquals("tbody", groups.get(1).type());
+  }
+
+  @Test
+  void listLabelsKeepTheirOwnAnchorsAndOrdinaryItemsStayIntact() {
+    var blocks =
+        HtmlBlocks.extract(
+            """
+            <article><ol>
+            <li id="item"><span class="ltx_tag_item">(iv)</span><div><p>First</p></div></li>
+            <li><span class="ltx_tag_item">•</span><p>Second</p></li>
+            <li>Plain <a href="#item">reference</a></li>
+            </ol></article>
+            """.getBytes(),
+            "https://arxiv.org/html/example");
+    assertEquals(5, blocks.size());
+    assertEquals("itemLabel", blocks.get(0).layout().get(0).type());
+    assertEquals("First", blocks.get(1).text());
+    assertEquals("itemLabel", blocks.get(2).layout().get(0).type());
+    assertTrue(blocks.get(4).layout().isEmpty());
+    assertEquals(0, blocks.get(4).links().get(0).block());
+  }
+
+  @Test
   void citationsResolveInBothDirectionsWithoutChangingSourceOffsets() {
     var blocks =
         HtmlBlocks.extract(

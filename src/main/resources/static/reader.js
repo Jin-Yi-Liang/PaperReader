@@ -192,7 +192,7 @@ async function refreshBook() {
 }
 function fullPlan() {
   const { blocks, fmt, hash } = book.view
-  const indices = blocks.flatMap((b, i) => (b.text.trim() ? [i] : []))
+  const indices = blocks.flatMap((b, i) => (b.text.trim() && !isListLabel(b) ? [i] : []))
   const complete = new Set()
   let started = false
   for (const t of book.translations) {
@@ -281,9 +281,6 @@ const translationPlaces = [
   ['REPLACE', '替换原文'],
   ['SIDE', '仅侧栏'],
 ]
-function translationPicker(id) {
-  return selectField(id, '整篇译文显示', [['ORIGINAL', '仅原文'], ...translationPlaces], 'SIDE')
-}
 
 // Store only display preferences. Content comes from the authenticated read.
 function loadTranslationView() {
@@ -296,12 +293,12 @@ function loadTranslationView() {
     prefs = { mode: 'SIDE', items: {}, original: false }
   book.translationView = { key, prefs, active: [] }
 }
-function translationMode(t, requested = false) {
+function translationMode(t) {
   const { prefs } = book.translationView
   const item = prefs.items[t.id]
   if (prefs.original || item?.hidden) return 'ORIGINAL'
   const mode = item?.place || prefs.mode
-  return !requested && mode === 'REPLACE' && (t.overlap || includesLayout(t.anchor)) ? 'APPEND' : mode
+  return mode === 'REPLACE' && (t.overlap || includesLayout(t.anchor)) ? 'APPEND' : mode
 }
 function applyTranslationView() {
   const { key, prefs } = book.translationView
@@ -311,41 +308,27 @@ function applyTranslationView() {
   translations()
   if (pos) restorePosition(pos)
 }
-function displayTranslations(mode, t = null) {
+function displayTranslation(mode, t) {
   const { prefs, active } = book.translationView
-  if (t) {
-    if (prefs.original) {
-      // Revealing one passage must not bring back every other translation.
-      for (const entry of active) (prefs.items[entry.id] ||= {}).hidden = true
-    }
+  // Preserve a previously saved "original only" view for the other passages.
+  if (prefs.original) {
+    for (const entry of active) (prefs.items[entry.id] ||= {}).hidden = true
     prefs.original = false
-    const item = prefs.items[t.id] ||= {}
-    item.hidden = mode === 'ORIGINAL'
-    if (mode !== 'ORIGINAL' && mode !== 'RESUME') item.place = mode
-    if (mode === 'REPLACE') {
-      for (const entry of active)
-        if (entry.id !== t.id && entry.replaced && overlaps(entry.anchor, t.anchor))
-          (prefs.items[entry.id] ||= {}).place = 'APPEND'
-    }
-  } else if (mode === 'ORIGINAL') prefs.original = true
-  else if (mode === 'RESUME') {
-    if (!prefs.original) for (const item of Object.values(prefs.items)) item.hidden = false
-    prefs.original = false
-  } else {
-    prefs.mode = mode
-    prefs.original = false
-    prefs.items = {}
+  }
+  const item = prefs.items[t.id] ||= {}
+  item.hidden = mode === 'ORIGINAL'
+  if (mode !== 'ORIGINAL' && mode !== 'RESUME') item.place = mode
+  if (mode === 'REPLACE') {
+    for (const entry of active)
+      if (entry.id !== t.id && entry.replaced && overlaps(entry.anchor, t.anchor))
+        (prefs.items[entry.id] ||= {}).place = 'APPEND'
   }
   applyTranslationView()
-  const side = mode === 'SIDE' || (mode === 'RESUME' &&
-    (t ? translationMode(t) === 'SIDE' : active.some(entry => translationMode(entry) === 'SIDE')))
-  if (side) {
+  if (mode === 'SIDE' || (mode === 'RESUME' && translationMode(t) === 'SIDE')) {
     openPanel('translations')
-    const row = t ? $('#translation' + t.id) : $('#translations details')
-    if (row) {
-      row.open = true
-      row.scrollIntoView({ block: 'nearest' })
-    }
+    const row = $('#translation' + t.id)
+    row.open = true
+    row.scrollIntoView({ block: 'nearest' })
   } else if (innerWidth <= 1000 && $('#railtranslations').classList.contains('active')) closePanel()
 }
 
@@ -358,36 +341,26 @@ function revealOriginal(a) {
   applyTranslationView()
 }
 
-function translationControls(t, inSidebar = false) {
-  const controls = document.createElement('span')
-  controls.className = 'translation-controls'
+function translationMenu(t, distinguish = false) {
   const mode = translationMode(t)
-  const hidden = mode === 'ORIGINAL'
-  const layout = includesLayout(t.anchor)
-  const partial = !inSidebar && t.anchor.quote !== book.view.blocks[t.anchor.block].text
-  const label = partial ? t.anchor.quote.slice(0, 12) + (t.anchor.quote.length > 12 ? '…' : '') : ''
-  if (label) {
-    const excerpt = document.createElement('small')
-    excerpt.textContent = label
-    controls.append(excerpt)
-  }
-  const toggle = document.createElement('button')
-  toggle.className = 'toggle-translation subtle'
-  const showSide = mode === 'SIDE' && !inSidebar
-  toggle.textContent = hidden ? '恢复译文' : showSide ? '查看译文' : '查看原文'
-  toggle.title = label ? toggle.textContent + ' · ' + label : toggle.textContent
-  toggle.onclick = () => displayTranslations(hidden ? 'RESUME' : showSide ? 'SIDE' : 'ORIGINAL', t)
   const picker = document.createElement('select')
   picker.className = 'translation-place'
-  picker.setAttribute('aria-label', label ? '本条译文位置 · ' + label : '本条译文位置')
-  picker.title = layout ? '图表和公式保留原文结构' : picker.getAttribute('aria-label')
-  if (hidden) picker.add(new Option('仅原文', 'ORIGINAL'))
-  for (const [value, text] of translationPlaces)
-    if (!layout || value !== 'REPLACE') picker.add(new Option(text, value))
-  picker.value = mode
-  picker.onchange = () => displayTranslations(picker.value, t)
-  controls.append(toggle, picker)
-  return controls
+  picker.dataset.translation = t.id
+  const quote = t.anchor.quote
+  const label = distinguish ? ' · ' + quote.slice(0, 8) + (quote.length > 8 ? '…' : '') : ''
+  const caption = new Option('管理译文' + label, '', true, true)
+  caption.disabled = caption.hidden = true
+  picker.add(caption)
+  picker.setAttribute('aria-label', caption.text)
+  if (mode === 'ORIGINAL') picker.add(new Option('恢复译文', 'RESUME'))
+  const layout = includesLayout(t.anchor)
+  for (const [value, text] of translationPlaces) {
+    if (layout && value === 'REPLACE') continue
+    picker.add(new Option(text + (value === mode ? '  ✓' : ''), value))
+  }
+  if (mode !== 'ORIGINAL') picker.add(new Option('隐藏译文', 'ORIGINAL'))
+  picker.onchange = () => displayTranslation(picker.value, t)
+  return picker
 }
 
 function overlaps(a, b) {
@@ -435,7 +408,13 @@ function renderReplacements(byBlock) {
     }
     html += readingHtml(blocks[i], cursor)
     if (refs.length) html += '<div class="translation-refs">原文引用　' + refs.join(' · ') + '</div>'
-    if (html) text.insertAdjacentHTML('afterend', '<div class="inline translation">' + html + '</div>')
+    if (!html) continue
+    const el = document.createElement('div')
+    el.className = 'inline translation'
+    el.innerHTML = html
+    const local = entries.filter(t => t.anchor.block === i)
+    for (const t of local) el.append(translationMenu(t, local.length > 1))
+    text.after(el)
   }
 }
 
@@ -454,31 +433,11 @@ function translations(previewId = null) {
   const active = [...latest.values()]
   const replacements = planReplacements(active, previewId)
   book.translationView.active = active
-  // The toolbar shows the requested position even when a table needs its original layout.
-  const modes = new Set(active.map(t => translationMode(t, true)))
-  const mode = modes.size === 1 ? [...modes][0] : 'MIXED'
-  $('#displayOptions').hidden = !active.length
-  if (html) {
-    $('#translationTools').hidden = !active.length
-    const toggle = $('#toggleTranslations')
-    toggle.textContent = mode === 'ORIGINAL' ? '恢复译文' : '只看原文'
-    toggle.setAttribute('aria-label', toggle.textContent)
-    toggle.onclick = () => displayTranslations(mode === 'ORIGINAL' ? 'RESUME' : 'ORIGINAL')
-    for (const picker of [$('#mode'), $('#readerMode')]) {
-      picker.querySelector('[value=MIXED]')?.remove()
-      if (mode === 'MIXED') {
-        const mixed = new Option('分别设置', 'MIXED')
-        mixed.disabled = true
-        picker.add(mixed)
-      }
-      picker.value = mode
-      picker.onchange = () => displayTranslations(picker.value)
-    }
-  }
+
   const expanded = new Set(all('#translations details[open]').map(el => el.id))
   $('#translations').replaceChildren()
   for (const visit of book.referenceTrail) delete visit.revealed
-  all('.page .inline, .page .translation-controls').forEach(el => el.remove())
+  all('.page .inline, .page .translation-place').forEach(el => el.remove())
   all('.text[data-index][hidden]').forEach(el => (el.hidden = false))
   const saved = new Set(active)
   for (const t of current) {
@@ -489,6 +448,7 @@ function translations(previewId = null) {
       el.className = 'inline translation'
       el.dataset.translation = t.id
       el.innerHTML = mathProse(t.result)
+      el.append(translationMenu(t))
       $('#text' + a.block).after(el)
     }
     const el = document.createElement('details')
@@ -504,9 +464,11 @@ function translations(previewId = null) {
       btn('retryT' + t.id, '重新翻译') +
       btn('back' + t.id, '定位原文')
     if (saved.has(t)) {
-      const actions = $('#block' + a.block + ' .block-actions')
-      actions.prepend(translationControls(t))
-      el.querySelector('.translation').after(translationControls(t, true))
+      if (place === 'ORIGINAL' || place === 'SIDE') {
+        const partial = a.quote !== book.view.blocks[a.block].text
+        $('#block' + a.block + ' .block-actions').prepend(translationMenu(t, partial))
+      }
+      el.querySelector('.translation').after(translationMenu(t))
     }
     $('#translations').append(el)
     bind('floatT' + t.id, () => {
@@ -543,7 +505,7 @@ function previewTranslation(t) {
   el.innerHTML = `<div class="row"><strong class="grow">${icon('translate')} 译文</strong>${glyph('closePreview', 'close', '关闭译文')}</div>
     <div class="prose">${mathProse(t.result)}</div>
     <div class="row">${pdf ? btn('expandPreview', '放大查看', 'secondary') : btn('appendHere', '原文下方', 'secondary') + (includesLayout(JSON.parse(t.locator)) ? '' : btn('replaceHere', '替换原文', 'secondary'))}${btn('sideHere', '在侧栏查看', 'primary', 'panel')}</div>`
-  const choose = mode => displayTranslations(mode, { ...t, anchor: JSON.parse(t.locator) })
+  const choose = mode => displayTranslation(mode, { ...t, anchor: JSON.parse(t.locator) })
   bind('sideHere', () => choose('SIDE'))
   bind('replaceHere', () => choose('REPLACE'))
   bind('appendHere', () => choose('APPEND'))
@@ -790,6 +752,20 @@ function sidebar() {
     })
   }
 }
+function isListLabel(block) {
+  return block.kind === 'li' && block.layout?.[0]?.type === 'itemLabel'
+}
+function htmlBlocks(blocks) {
+  let html = ''
+  for (let i = 0; i < blocks.length; i++) {
+    const body = blockHTML(blocks[i], i)
+    if (isListLabel(blocks[i]) && blocks[i + 1]?.kind === 'p') {
+      i++
+      html += '<div class="paper-list-item">' + body + blockHTML(blocks[i], i) + '</div>'
+    } else html += body
+  }
+  return html
+}
 function blockHTML(b, i) {
   let heading = b.kind.startsWith('h'),
     structured = b.layout?.length,
@@ -993,14 +969,13 @@ async function read(id, fmt) {
     </nav><div class="reading ${pdf ? 'pdf-reader' : 'html-reader'}">
     ${pdf ? pdfBar(view.blocks.length) : `<div class="reading-tools" role="group" aria-label="阅读设置">
       <div class="row font-tools"><b aria-hidden="true">Aa</b><span>字号</span>${glyph('smaller', 'minus', '缩小文字')}<output id="fontSize"></output>${glyph('larger', 'add', '放大文字')}</div>
-      <div class="row" id="translationTools" hidden>${btn('toggleTranslations', '只看原文', 'subtle', 'translate')}${translationPicker('readerMode')}</div></div>`}
+    </div>`}
     <article class="page" tabindex="0" aria-label="论文正文"></article>
     <button type="button" id="returnReference" hidden>${icon('back')}返回引用处</button></div>
     <aside hidden><div class="reader-pane-head"><b id="readerPaneTitle"></b>${glyph('closePane', 'close', '收起侧栏')}</div>
     <div data-pane="history" id="history"></div>
     <div data-pane="translations"><div class="stack">${modelSelect('readerModel') + btn('full', '全文翻译', 'secondary', 'translate')}
     <div class="translation-status"><progress id="fullMeter" aria-label="全文翻译进度" hidden></progress><small id="progress" role="status"></small></div>
-    <label id="displayOptions" hidden>整篇显示${translationPicker('mode')}</label>
     </div><div id="translations"></div></div>
     <div data-pane="notes" id="notes"></div></aside>
     <div class="rail">${panes.map(([key, label, image]) => glyph('rail' + key, image, label)).join('')}</div></div>
@@ -1034,7 +1009,7 @@ async function read(id, fmt) {
     followReference(+link.dataset.block, 0, link, +link.dataset.offset)
   })
   panel.style.fontSize = user.profile.font + 'px'
-  panel.innerHTML = `<div class="paper-text">${view.blocks.map(pdf ? pdfPage : blockHTML).join('')}</div>`
+  panel.innerHTML = `<div class="paper-text">${pdf ? view.blocks.map(pdfPage).join('') : htmlBlocks(view.blocks)}</div>`
   if (!pdf) {
     renderChapters(data, htmlChapters(view))
     $('#fontSize').value = user.profile.font + ' px'

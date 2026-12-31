@@ -99,7 +99,7 @@ final class HtmlBlocks {
     if (parent.hasClass("ltx_equation")
         || parent.hasClass("ltx_equationgroup")
         || parent.hasClass("ltx_eqn_table")) kind = "math";
-    else if (parent.hasClass("ltx_table")
+    else if (parent.hasClass("ltx_table") || parent.hasClass("ltx_tabular")
         || kind.equals("figure") && parent.selectFirst("table") != null) kind = "table";
     if (kind.equals("pre")) {
       String code = parent.wholeText().stripTrailing();
@@ -136,6 +136,13 @@ final class HtmlBlocks {
     for (Node node : parent.childNodes()) {
       if (node instanceof Element e
           && (e.isBlock() || e.is("math[display=block],.ltx_equation,.ltx_equationgroup"))) {
+        // Keep the two saved block indices, but place a standalone list marker beside its body.
+        if (kind.equals("li")
+            && blocks.size() == first
+            && !inline.text.isEmpty()
+            && parent.firstElementChild().hasClass("ltx_tag_item")
+            && inline.text.toString().equals(parent.firstElementChild().text()))
+          inline.layout.add(new Layout("itemLabel", 0, inline.text.length(), 0, 0, 0, null, null, List.of()));
         emit(kind, inline);
         inline = new Content();
         collect(e);
@@ -197,12 +204,24 @@ final class HtmlBlocks {
       if (e.hasClass("ltx_eqn_row")) return "tr";
       if (e.hasClass("ltx_eqn_eqno")) return "number";
       if (e.hasClass("ltx_eqn_cell") && !e.normalName().equals("td")) return "td";
-      return switch (e.normalName()) {
+      // LaTeXML uses spans/divs for scaled or inline tables. Interpret their roles
+      // without changing the source tags that determine persisted text separators.
+      String tag = e.normalName();
+      if (tag.equals("span") || tag.equals("div")) {
+        if (e.hasClass("ltx_tabular")) return "table";
+        for (String role : List.of("thead", "tbody", "tfoot", "tr", "th", "td")) {
+          if (e.hasClass("ltx_" + role)) {
+            tag = role;
+            break;
+          }
+        }
+      }
+      return switch (tag) {
         case "table" -> e.hasClass("ltx_equation") || e.hasClass("ltx_equationgroup")
             ? "equation" : "table";
         case "figcaption" -> "caption";
         case "caption" -> "tableCaption";
-        case "thead", "tbody", "tfoot", "th", "sub", "sup", "em", "code", "strong" -> e.normalName();
+        case "thead", "tbody", "tfoot", "th", "sub", "sup", "em", "code", "strong" -> tag;
         case "tr" -> e.attr("style").contains("--ltx-bg-color:") ? "shadedRow" : "tr";
         case "td" -> e.hasClass("ltx_align_left") ? "left"
             : e.hasClass("ltx_align_right") ? "right" : "td";
@@ -235,6 +254,11 @@ final class HtmlBlocks {
 
     private static int span(Element cell, String name) {
       String value = cell.attr(name);
+      if (value.isEmpty()) {
+        String prefix = "ltx_" + name + "_";
+        for (String token : cell.classNames())
+          if (token.startsWith(prefix)) value = token.substring(prefix.length());
+      }
       return value.matches("[1-9][0-9]{0,2}") && !value.equals("1") ? Integer.parseInt(value) : 0;
     }
 
@@ -287,16 +311,18 @@ final class HtmlBlocks {
         return;
       }
       int start = text.length();
-      if (parent == null && e.hasClass("ltx_eqn_table")) parent = layout;
+      if (parent == null && (e.hasClass("ltx_eqn_table") || e.hasClass("ltx_tabular"))) parent = layout;
       String type = parent == null ? null : role(e);
       String foreground = null, background = null;
-      if (parent != null && tag.equals("span") && e.hasClass("ltx_text")) {
+      boolean nativeCell = tag.equals("th") || tag.equals("td") || e.hasClass("ltx_eqn_cell");
+      boolean cell = nativeCell || e.hasClass("ltx_td") || e.hasClass("ltx_th");
+      if (parent != null && (cell || (tag.equals("span") && e.hasClass("ltx_text")))) {
         var colors = COLOR.matcher(e.attr("style"));
         while (colors.find()) {
           if (colors.group(1).equals("fg")) foreground = colors.group(2);
           else background = colors.group(2);
         }
-        if ("#808080".equals(foreground)) {
+        if (!cell && "#808080".equals(foreground)) {
           foreground = null;
           type = "muted";
         }
@@ -304,8 +330,7 @@ final class HtmlBlocks {
       }
       List<Layout> children = type == null ? parent : new ArrayList<>();
       // The old text format places separators between cells, never inside them.
-      boolean cell = tag.equals("th") || tag.equals("td") || e.hasClass("ltx_eqn_cell");
-      boolean block = !cell && e.isBlock();
+      boolean block = !nativeCell && e.isBlock();
       if (block || tag.equals("br")) line = true;
       if (tag.equals("tr")) {
         boolean first = true;
