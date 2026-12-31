@@ -4,6 +4,7 @@ import static sspu.jyl.paperreader.domain.Checks.require;
 
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.util.regex.Pattern;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.*;
 import sspu.jyl.paperreader.domain.DocumentView.Block;
@@ -89,10 +90,28 @@ final class HtmlBlocks {
   }
 
   private static final class Content {
+    private static final Pattern REFERENCE = Pattern.compile("(?<!\\\\)\\\\ref\\{[^{}]+}");
+
     final StringBuilder text = new StringBuilder();
     final List<Formula> formulas = new ArrayList<>();
     final List<String> images = new ArrayList<>();
     boolean space, line;
+
+    private static String renderTex(Element math, String latex, String text) {
+      // strip() also trims the space of a final TeX control space.
+      String tex = latex.endsWith("\\ ") ? text + " " : text;
+      if (tex.contains("\\ref{")) {
+        // Use only unambiguous numeric references, never source HTML or arbitrary TeX.
+        var tags = math.select(".ltx_ref .ltx_ref_tag").stream().map(Element::text).toList();
+        var refs = REFERENCE.matcher(tex);
+        if (refs.results().count() == tags.size()
+            && tags.stream().allMatch(tag -> tag.matches("[0-9]+(?:\\.[0-9]+)*"))) {
+          var numbers = tags.iterator();
+          tex = refs.replaceAll(match -> "{" + numbers.next() + "}");
+        }
+      }
+      return text.equals(tex) ? null : tex;
+    }
 
     void append(Node n) {
       if (n instanceof TextNode t) {
@@ -112,7 +131,9 @@ final class HtmlBlocks {
         String normalized = latex.strip().replaceAll("\\s+", " ");
         write(normalized);
         int end = text.length();
-        formulas.add(new Formula(end - normalized.length(), end, normalized));
+        formulas.add(
+            new Formula(
+                end - normalized.length(), end, normalized, renderTex(e, latex, normalized)));
         return;
       }
       if (tag.equals("img") || tag.equals("object")) {

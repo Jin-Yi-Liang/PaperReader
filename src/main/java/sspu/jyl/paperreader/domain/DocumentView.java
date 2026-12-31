@@ -1,5 +1,6 @@
 package sspu.jyl.paperreader.domain;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import java.util.*;
 import java.util.regex.*;
 
@@ -9,7 +10,9 @@ public record DocumentView(String fmt, String hash, List<Block> blocks) {
     blocks = List.copyOf(blocks);
   }
 
-  public record Formula(int start, int end, String text) {}
+  // Optional renderTex is display-only. Offsets and saved quotes always refer to text.
+  public record Formula(
+      int start, int end, String text, @JsonInclude(JsonInclude.Include.NON_NULL) String renderTex) {}
 
   public record Block(
       String kind,

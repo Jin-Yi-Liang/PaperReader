@@ -14,6 +14,8 @@ function typeset(tex, displayMode = false) {
     )
     return katex.renderToString(renderTex, {
       displayMode,
+      // KaTeX lacks small caps and the LaTeX ogonek accent. Keep the text and accent.
+      macros: { '\\textsc': '\\text{#1}', '\\k': '\\text{#1\\char"0328}' },
       trust: false,
       throwOnError: true,
       strict: 'ignore',
@@ -28,20 +30,35 @@ function typeset(tex, displayMode = false) {
 // Single-dollar math needs tight delimiters; a price such as $10 cannot close it.
 const mathTokens = /\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)|\$\$([\s\S]+?)\$\$|(?<![\\$])\$(?![\s$])((?:\\[^\n]|[^\\\n$])+?)(?<!\s)\$(?![\d$])/g
 
-function renderFormula(match) {
-  return typeset(match[1] ?? match[2] ?? match[3] ?? match[4], !!(match[1] || match[3])) ?? esc(match[0])
+function renderFormula(match, inlineOnly = false) {
+  const display = !inlineOnly && !!(match[1] || match[3])
+  return typeset(match[1] ?? match[2] ?? match[3] ?? match[4], display) ?? esc(match[0])
 }
 
-function mathProse(value) {
+function mathProse(value, inlineOnly = false) {
   const text = String(value ?? '')
   let html = '',
     cursor = 0
   for (const m of text.matchAll(mathTokens)) {
     html += esc(text.slice(cursor, m.index))
-    html += renderFormula(m)
+    html += renderFormula(m, inlineOnly)
     cursor = m.index + m[0].length
   }
   return html + esc(text.slice(cursor))
+}
+
+// Tabs and tooltips need a single plain-text copy. Keep TeX for stacked notation
+// such as fractions, where reading the positioned glyphs in DOM order changes meaning.
+function mathTitle(value) {
+  const html = mathProse(value, true)
+  const copy = document.createElement('span')
+  copy.innerHTML = html
+  for (const math of copy.querySelectorAll('.katex')) {
+    const source = math.querySelector('annotation')
+    const stacked = math.querySelector('.vlist-t, svg')
+    math.replaceWith((stacked && source ? source : math.querySelector('.katex-html')).textContent)
+  }
+  return { html, text: copy.textContent }
 }
 
 function sourceHtml(block, start = 0, end = block.text.length) {
@@ -49,7 +66,7 @@ function sourceHtml(block, start = 0, end = block.text.length) {
     cursor = start
   for (const f of block.formulas || []) {
     if (f.start < cursor || f.end > end || block.text.slice(f.start, f.end) !== f.text) continue
-    const formula = typeset(f.text, block.kind === 'math')
+    const formula = typeset(f.renderTex ?? f.text, block.kind === 'math')
     if (!formula) continue
     html += esc(block.text.slice(cursor, f.start))
     html += `<span class="source-formula" data-start="${f.start}" data-end="${f.end}" title="${esc(f.text)}">${formula}</span>`

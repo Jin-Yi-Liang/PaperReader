@@ -242,7 +242,7 @@ function translations(previewId = null) {
     !arr.some((t) => t.status === 'DONE' && t.language === user.profile.language)
   $('#translations').innerHTML = ''
   all('.inline').forEach((el) => el.remove())
-  all('.text').forEach((el) => (el.hidden = false))
+  all('.text[data-index]').forEach((el) => (el.hidden = false))
   let latest = new Map(),
     covered = new Set()
   for (let t of arr)
@@ -650,9 +650,10 @@ function toggleChapters(open = $('#chapterPane').hidden) {
 function renderChapters(data, chapters) {
   if (book !== data || !$('#chapterList')) return
   data.chapters = chapters
+  const pdf = data.view.fmt === 'PDF'
   $('#chapterList').innerHTML = chapters.map((chapter, index) =>
     `<button type="button" data-chapter="${index}" style="--depth:${Math.min(5, chapter.depth)}">
-      <span>${esc(chapter.title)}</span>${data.view.fmt === 'PDF' ? '<small>' + (chapter.block + 1) + '</small>' : ''}
+      <span>${pdf ? esc(chapter.title) : sourceHtml(data.view.blocks[chapter.block])}</span>${pdf ? '<small>' + (chapter.block + 1) + '</small>' : ''}
     </button>`).join('') || '<p>没有可识别的章节。' + (data.view.fmt === 'PDF' ? '可使用页码跳转。' : '') + '</p>'
   all('[data-chapter]').forEach((button) => {
     button.onclick = () => {
@@ -748,9 +749,10 @@ async function read(id, fmt) {
     ['translations', '翻译', 'translate'],
     ['notes', '笔记', 'note'],
   ]
-  document.title = data.paper.title + ' · PaperReader'
+  const title = mathTitle(data.paper.title)
+  document.title = title.text + ' · PaperReader'
   page(
-    `<div class="readerbar"><div class="paper-name">${glyph('backLib', 'back', '返回文献库')}${glyph('chapterToggle', 'list', '章节目录')}<b title="${esc(data.paper.title)}">${esc(data.paper.title)}</b></div>
+    `<div class="readerbar"><div class="paper-name">${glyph('backLib', 'back', '返回文献库')}${glyph('chapterToggle', 'list', '章节目录')}<b title="${esc(title.text)}">${title.html}</b></div>
     <div class="switch">${data.formats.map((f) => btn(f, f, f === view.fmt ? 'active' : '')).join('')}</div>
     <div class="reading-actions">${btn('academic', '发表与评审', 'subtle', 'info') + btn('fullEntry', '全文翻译', 'secondary', 'translate') + btn('analyze', '分析本文', 'ai', 'chat') + glyph('panelToggle', 'panel', '展开或收起侧栏')}</div></div>
     <div class="reader"><nav id="chapterPane" aria-label="章节目录" hidden>

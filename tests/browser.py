@@ -22,6 +22,37 @@ def sample():
     return out.getvalue()
 
 
+def check_reader_math(page):
+    # A detached KaTeX tree cannot reveal line breaks caused by the reader stylesheet.
+    page.evaluate(r"""async () => {
+        const tex = '\\lambda\\text{-}\\textsf{RLM}'
+        const text = 'We introduce ' + tex + '.'
+        const start = text.indexOf(tex), end = start + tex.length
+        const block = { text, images: [], formulas: [{start, end, text: tex}] }
+        const root = document.createElement('div')
+        root.id = 'math-fixture'
+        root.innerHTML = ['p', 'h2'].map((kind, i) => blockHTML({...block, kind}, i)).join('')
+        document.body.append(root)
+        await document.fonts.ready
+    }""")
+    fixture = page.locator("#math-fixture")
+    try:
+        for kind in ("p", "h2"):
+            formula = fixture.locator(f".text.{kind} .source-formula")
+            left = formula.locator(".mathnormal").bounding_box()
+            right = formula.locator(".textsf").bounding_box()
+            assert right["x"] > left["x"] + left["width"]
+            assert abs(left["y"] + left["height"] / 2 - right["y"] - right["height"] / 2) < 3
+            assert formula.evaluate("""f => {
+                const root = f.parentElement, inside = f.querySelector('.textsf').firstChild
+                const start = sourceOffset(root, inside, 1, false)
+                const end = sourceOffset(root, inside, 2, true)
+                return start === 'We introduce '.length && end === start + f.title.length
+            }""")
+    finally:
+        fixture.evaluate("el => el.remove()")
+
+
 def run(browser):
     assert os.environ["PAPERREADER_TEST"] == "isolated"
     page = browser.new_page(viewport={"width": 1440, "height": 900})
@@ -66,6 +97,7 @@ def run(browser):
         "document.querySelector('#showcase').getBoundingClientRect().bottom === innerHeight"
     )
     expect(node("#arc-hint")).to_have_count(0)
+    check_reader_math(page)
     assert page.evaluate(r"""() => {
         const rendered = text => {
             const container = document.createElement('div')
@@ -77,6 +109,12 @@ def run(browser):
         const inline = 'Solve $x^2+y^2=1$'
         const display = 'Solve $$x^2+y^2=1$$'
         const mixed = 'Costs $5. Solve $x^2=1$.'
+        const title = mathTitle('The $\\mathbf{Y}$ & $$\\lambda$$ <i>')
+        const ref = '\\textsc{Table}\\,\\ref{tab:a}'
+        const table = document.createElement('span')
+        table.innerHTML = sourceHtml({ text: ref, kind: 'p', formulas: [
+            { start: 0, end: ref.length, text: ref, renderTex: '\\textsc{Table}\\,{1}' }
+        ] })
         const rgb = '\\leftarrow\\{\\texttt{Finish},\\,{\\color[rgb]{0.7852,0,0.7852}\\texttt{sub\\_LLM}}\\}'
         const text = 'before ' + rgb + ' after'
         const start = text.indexOf(rgb), end = start + rgb.length
@@ -87,6 +125,12 @@ def run(browser):
         return !rendered(currency).hasMath && rendered(currency).text === currency
             && !rendered(escaped).hasMath && rendered(inline).hasMath && rendered(display).hasMath
             && rendered(mixed).hasMath && !!math && formula.title === rgb
+            && title.text === 'The Y & λ <i>' && !title.html.includes('<i>')
+            && mathTitle('$\\frac{1}{2}$').text === '\\frac{1}{2}'
+            && !title.html.includes('katex-display') && title.html.includes('katex-mathml')
+            && table.querySelector('.katex-html')?.textContent === 'Table1'
+            && table.querySelector('.source-formula').title === ref
+            && rendered('$T(n\\k{)}$').hasMath
             && sourceOffset(root, math, 0, false) === start && sourceOffset(root, math, 0, true) === end
     }""")
     page.press("#arc-stage", "ArrowRight")
@@ -329,6 +373,8 @@ def run(browser):
         raise AssertionError(expression)
 
     def select_repeat():
+        # Let the reader's ResizeObserver invalidate the old PDF text layer after a panel closes.
+        page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
         until("pdfReader?.layouts.has(0)")
         page.evaluate("""() => {
           const n=document.querySelector('#text0 span').firstChild
@@ -356,6 +402,7 @@ def run(browser):
     click("#closePane")
     select_repeat()
     click("#ask")
+    expect(node("#assistantTitle")).to_have_text("选区问答")
     assert "选中" in node("#question").input_value()
 
     def check_markdown():

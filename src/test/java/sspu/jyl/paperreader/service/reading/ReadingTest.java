@@ -35,6 +35,47 @@ class ReadingTest {
   }
 
   @Test
+  void displayCorrectionsPreserveFormulaAnchors() {
+    var blocks =
+        HtmlBlocks.extract(
+            """
+            <article><p>See <math alttext="\\textsc{Table}\\,\\ref{tab:a},\\ref{tab:b}">
+            <a class="ltx_ref"><span class="ltx_ref_tag">1</span></a>
+            <a class="ltx_ref"><span class="ltx_ref_tag">2.1</span></a></math>.
+            Then <math alttext="x\\ "></math> and <math alttext="\\ref{unknown}"></math>.</p></article>
+            """
+                .getBytes(),
+            "https://arxiv.org/abs/2603.20105v1");
+    var block = blocks.get(0);
+    var formulas = block.formulas();
+    assertEquals("\\textsc{Table}\\,{1},{2.1}", formulas.get(0).renderTex());
+    assertEquals("x\\ ", formulas.get(1).renderTex());
+    assertNull(formulas.get(2).renderTex());
+    assertEquals(
+        "See \\textsc{Table}\\,\\ref{tab:a},\\ref{tab:b}. Then x\\ and \\ref{unknown}.", block.text());
+    for (var formula : formulas)
+      assertEquals(formula.text(), block.text().substring(formula.start(), formula.end()));
+  }
+
+  @Test
+  void ambiguousReferencesKeepSourceText() {
+    var blocks =
+        HtmlBlocks.extract(
+            """
+            <article><p>
+            <math alttext="\\ref{a}"><a class="ltx_ref"><span class="ltx_ref_tag">?</span></a></math>
+            <math alttext="\\ref{b}\\ref{c}">
+            <a class="ltx_ref"><span class="ltx_ref_tag">5</span></a></math>
+            </p></article>
+            """
+                .getBytes(),
+            "https://arxiv.org/abs/2603.20105v1");
+    var formulas = blocks.get(0).formulas();
+    assertEquals(2, formulas.size());
+    formulas.forEach(f -> assertNull(f.renderTex()));
+  }
+
+  @Test
   void invalidRegionsAreRejected() {
     assertThrows(InvalidInput.class, () -> new DocumentView.Region(0, .8, 0, .5, 1, 1));
     assertThrows(InvalidInput.class, () -> new DocumentView.Region(0, 0, 0, 1, 1, 4));

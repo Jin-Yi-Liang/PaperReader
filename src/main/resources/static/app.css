@@ -1144,14 +1144,15 @@ aside {
   max-width: 100%;
   margin: 18px auto;
 }
-.text,
+/* KaTeX also uses .text for parts of an inline formula. Keep its own font and wrapping. */
+.text[data-index],
 .inline {
   font-family: Georgia, 'Times New Roman', serif;
   line-height: 1.72;
   white-space: pre-wrap;
   color: #232330;
 }
-.heading .text {
+.heading > .text {
   font-weight: 650;
   line-height: 1.25;
   letter-spacing: -0.02em;
