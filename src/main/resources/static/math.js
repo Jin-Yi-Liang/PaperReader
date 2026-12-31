@@ -12,10 +12,12 @@ function typeset(tex, displayMode = false) {
         return '\\' + command + '{#' + hex + '}'
       },
     )
-    return katex.renderToString(renderTex, {
+    // A TeX table-of-contents entry is metadata. Let TeX consume its three balanced arguments.
+    const preamble = renderTex.includes('\\addcontentsline') ? '\\def\\addcontentsline#1#2#3{}' : ''
+    return katex.renderToString(preamble + renderTex, {
       displayMode,
       // KaTeX lacks small caps and the LaTeX ogonek accent. Keep the text and accent.
-      macros: { '\\textsc': '\\text{#1}', '\\k': '\\text{#1\\char"0328}' },
+      macros: { '\\textsc': '\\text{#1}', '\\k': '\\text{#1\\char"0328}', '\\mathds': '\\mathbb' },
       trust: false,
       throwOnError: true,
       strict: 'ignore',
@@ -75,9 +77,73 @@ function sourceHtml(block, start = 0, end = block.text.length) {
   return html + esc(block.text.slice(cursor, end))
 }
 
-// Each direct child is either plain text or one indivisible formula.
+// Render only known roles. Each text run refers back to its absolute block offsets.
+// In particular a literal "|" in a cell must never be mistaken for a column break.
+function layoutHtml(block) {
+  function run(start, end) {
+    if (start >= end) return ''
+    return `<span data-from="${start}" data-to="${end}">${sourceHtml(block, start, end)}</span>`
+  }
+  function render(part) {
+    const { type, start, end, children = [] } = part
+    let content = '', cursor = start
+    const grid = ['table', 'equation', 'thead', 'tbody', 'tfoot', 'tr', 'shadedRow'].includes(type)
+    for (const child of children) {
+      if (!grid) content += run(cursor, child.start)
+      content += render(child)
+      cursor = child.end
+    }
+    if (!grid) content += run(cursor, end)
+    // Preserve color-coded algorithm steps. Reject arbitrary declarations and keep
+    // light foregrounds readable on the reader's white page.
+    if (part.foreground || part.background) {
+      const hex = /^#[\da-f]{6}$/i
+      const fg = hex.test(part.foreground) ? `color:color-mix(in srgb, ${part.foreground} 75%, var(--ink));` : ''
+      const bg = hex.test(part.background) ? `background:${part.background};` : ''
+      content = `<span style="${fg}${bg}">${content}</span>`
+    }
+    switch (type) {
+      case 'table':
+      case 'equation':
+        return `<div class="paper-scroll" tabindex="0"><table class="paper-${type}">${content}</table></div>`
+      case 'thead': case 'tbody': case 'tfoot': case 'tr':
+      case 'strong': case 'em': case 'code': case 'sub': case 'sup':
+        return `<${type}>${content}</${type}>`
+      case 'shadedRow': return `<tr class="shaded">${content}</tr>`
+      case 'th': case 'td': case 'left': case 'right': case 'number': {
+        const tag = type === 'th' ? 'th' : 'td'
+        const cols = part.colspan ? ` colspan="${+part.colspan}"` : ''
+        const rows = part.rowspan ? ` rowspan="${+part.rowspan}"` : ''
+        return `<${tag} class="cell-${type}"${cols}${rows}>${content}</${tag}>`
+      }
+      case 'caption': return `<div class="paper-caption">${content}</div>`
+      case 'tableCaption': return `<caption class="paper-caption">${content}</caption>`
+      case 'algorithm': return `<section class="paper-algorithm">${content}</section>`
+      case 'line': return `<div class="paper-line" style="--indent:${Number(part.indent || 0)}">${content}</div>`
+      case 'lineNumber': return `<span class="line-number">${content}</span>`
+      case 'muted': return `<span class="paper-muted">${content}</span>`
+      default: return content
+    }
+  }
+  return render({ start: 0, end: block.text.length, children: block.layout })
+}
+
+// Each run contains plain text and indivisible formulas. Old flat blocks are one run.
 function sourceOffset(root, node, offset, end) {
-  let pos = 0
+  const el = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement
+  const run = el.closest('[data-from]')
+  if (run) root = run
+  else if (root.classList.contains('structured')) {
+    // Chrome can place a selection endpoint between rows or at a cell boundary.
+    const boundary = document.createRange()
+    boundary.setStart(node, offset)
+    const runs = [...root.querySelectorAll('[data-from]')]
+    const next = runs.findIndex(r => boundary.comparePoint(r, 0) > 0)
+    if (!runs.length) return 0
+    if (next < 0) return +runs.at(-1).dataset.to
+    return end && next ? +runs[next - 1].dataset.to : +runs[next].dataset.from
+  }
+  let pos = Number(root.dataset.from || 0)
   for (const [i, child] of root.childNodes.entries()) {
     if (root === node && offset === i) return pos
     if (child.nodeType === Node.TEXT_NODE) {
@@ -93,7 +159,17 @@ function sourceOffset(root, node, offset, end) {
 
 function sourcePoint(root, offset, end) {
   if (!root || offset < 0) return
-  let pos = 0
+  if (root.classList.contains('structured')) {
+    const runs = [...root.querySelectorAll('[data-from]')]
+    // Existing highlights may start or end in a now invisible column separator.
+    const run = end
+      ? runs.findLast(r => +r.dataset.from < offset) || runs[0]
+      : runs.find(r => +r.dataset.to > offset) || runs.at(-1)
+    if (!run) return
+    root = run
+    offset = Math.max(+root.dataset.from, Math.min(offset, +root.dataset.to))
+  }
+  let pos = Number(root.dataset.from || 0)
   for (const [i, child] of root.childNodes.entries()) {
     if (child.nodeType === Node.TEXT_NODE) {
       if (offset <= pos + child.length) return [child, offset - pos]

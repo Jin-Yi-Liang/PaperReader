@@ -1169,9 +1169,7 @@ aside {
 .text.h3 {
   font-size: 1.2em;
 }
-.text.pre,
-.text.table,
-.text.math {
+.text.pre {
   font:
     0.85em/1.65 ui-monospace,
     monospace;
@@ -1180,10 +1178,145 @@ aside {
   border-radius: 8px;
   overflow: auto;
 }
-.text.figure {
+.text.figure:not(:has(.paper-algorithm)),
+.text.figcaption,
+.paper-caption {
   font-size: 0.9em;
+  text-align: left;
+  color: #545769;
+}
+.text.figure .paper-caption {
+  font-size: inherit;
+}
+.text.structured {
+  white-space: normal;
+}
+/* A single unbreakable KaTeX token can exceed the column at large reader sizes. */
+.text[data-index]:has(.source-formula),
+.paper-line {
+  overflow-x: auto;
+}
+.paper-caption {
+  line-height: 1.5;
+  margin-block: 0.55em;
+}
+.paper-caption strong {
+  color: var(--ink);
+}
+.paper-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+  margin-block: 0.5em;
+  overflow-wrap: normal;
+}
+.paper-table,
+.paper-equation {
+  border-collapse: collapse;
+  width: 100%;
+  color: #232330;
+}
+.paper-table,
+.paper-algorithm {
+  border-block: 1.5px solid currentColor;
+  font-size: 0.88em;
+  line-height: 1.4;
+}
+.paper-table {
   text-align: center;
-  color: #686a7c;
+  font-variant-numeric: tabular-nums;
+}
+.paper-table .source-formula {
+  white-space: nowrap;
+}
+.paper-table :is(th, td) {
+  padding: 0.36em 0.52em;
+  font-weight: normal;
+}
+.paper-table thead,
+.paper-table:not(:has(> thead)) > tbody:first-of-type > tr:first-child {
+  border-bottom: 1px solid currentColor;
+  & > :is(td, th), & > tr > :is(td, th) {
+    font-weight: bold;
+  }
+}
+.paper-table tr > :first-child:where(:not(.cell-right)),
+.paper-table :is(th, td)[colspan]:only-child,
+.paper-scroll .cell-left {
+  text-align: left;
+}
+.paper-scroll .cell-right,
+.paper-scroll .cell-number {
+  text-align: right;
+}
+.paper-table :is(th, td)[colspan]:only-child {
+  background: #e9ebf1;
+  padding-block: 0.45em;
+}
+.paper-table .shaded {
+  background: #f4f5f8;
+}
+.paper-table tbody tr:hover {
+  background: var(--pale);
+}
+.paper-muted {
+  color: #626577;
+  font-weight: normal;
+}
+.paper-table td .paper-muted {
+  display: block;
+  font-size: 0.84em;
+  white-space: nowrap;
+}
+.paper-equation td {
+  padding: 0.24em 0.06em;
+  white-space: nowrap;
+}
+.paper-equation td:empty:first-child,
+.paper-equation td:empty:last-child,
+.paper-equation td:empty:has(+ .cell-number) {
+  width: 50%;
+}
+.paper-equation .cell-number {
+  padding-left: 1em;
+  & strong { font-weight: normal; }
+}
+.paper-equation .katex-display {
+  overflow: visible;
+  margin: 0;
+}
+.paper-algorithm {
+  padding-bottom: 0.5em;
+  margin-block: 1em;
+}
+.paper-algorithm .paper-caption {
+  color: inherit;
+  font-size: 1.04em;
+  padding: 0.55em;
+  margin: 0 0 0.35em;
+  border-bottom: 1px solid;
+}
+.paper-line {
+  line-height: 1.6;
+  padding-inline: calc(0.55em + var(--indent) * 1.55em) 0.55em;
+}
+.paper-line code {
+  font: 0.9em ui-monospace, monospace;
+}
+.paper-line .line-number {
+  display: inline-block;
+  color: var(--soft);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  width: 2em;
+  margin-left: calc(var(--indent) * -1.55em);
+  margin-right: calc(0.55em + var(--indent) * 1.55em);
+}
+.formula-list {
+  font-size: 12px;
+  color: var(--soft);
+  max-width: 100%;
+  & summary { cursor: pointer; }
+  & div { max-height: 9em; overflow-y: auto; }
 }
 .text.div,
 .text.address {
@@ -1227,11 +1360,6 @@ aside {
   & .text > .textsf {
     font-family: inherit;
   }
-}
-.text.math:has(.katex) {
-  background: transparent;
-  font: inherit;
-  padding: 0;
 }
 .katex-display {
   overflow-x: auto;

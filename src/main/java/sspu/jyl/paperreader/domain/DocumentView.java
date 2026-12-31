@@ -14,24 +14,42 @@ public record DocumentView(String fmt, String hash, List<Block> blocks) {
   public record Formula(
       int start, int end, String text, @JsonInclude(JsonInclude.Include.NON_NULL) String renderTex) {}
 
+  // Only semantic roles, bounded dimensions and validated colors. Never source HTML or CSS.
+  public record Layout(
+      String type,
+      int start,
+      int end,
+      @JsonInclude(JsonInclude.Include.NON_DEFAULT) int colspan,
+      @JsonInclude(JsonInclude.Include.NON_DEFAULT) int rowspan,
+      @JsonInclude(JsonInclude.Include.NON_DEFAULT) int indent,
+      @JsonInclude(JsonInclude.Include.NON_NULL) String foreground,
+      @JsonInclude(JsonInclude.Include.NON_NULL) String background,
+      @JsonInclude(JsonInclude.Include.NON_EMPTY) List<Layout> children) {
+    public Layout {
+      children = List.copyOf(children);
+    }
+  }
+
   public record Block(
       String kind,
       String text,
       String image,
       List<String> images,
       Integer page,
-      List<Formula> formulas) {
+      List<Formula> formulas,
+      @JsonInclude(JsonInclude.Include.NON_EMPTY) List<Layout> layout) {
     public Block {
       images = List.copyOf(images);
       formulas = List.copyOf(formulas);
+      layout = List.copyOf(layout);
     }
 
     public Block(String kind, String text, String image) {
-      this(kind, text, image, image == null ? List.of() : List.of(image), null, List.of());
+      this(kind, text, image, image == null ? List.of() : List.of(image), null, List.of(), List.of());
     }
 
     public static Block page(int page, String text) {
-      return new Block("page", text, null, List.of(), page, List.of());
+      return new Block("page", text, null, List.of(), page, List.of(), List.of());
     }
   }
 

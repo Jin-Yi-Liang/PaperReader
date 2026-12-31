@@ -69,6 +69,64 @@ def check_reader_math(page):
         fixture.evaluate("el => el.remove()")
 
 
+def check_structured_reader(page):
+    page.evaluate(r"""async () => {
+        const tex = '\\addcontentsline{lla}{section}{a{b}}\\mathds{1}'
+        const prefix = 'Table 1\nA | B | '
+        const text = prefix + tex, start = prefix.length, end = text.length
+        const cell = {type:'td', start, end, children:[{type:'strong',start,end}]}
+        const block = {kind:'table', text, images:[], formulas:[{start,end,text:tex}],
+            layout:[{type:'caption',start:0,end:7},
+                {type:'table',start:8,end,children:[{type:'tr',start:8,end,children:[
+                    {type:'th',start:8,end:13,colspan:2}, cell
+                ]}]}]}
+        const root = document.createElement('div')
+        root.id = 'layout-fixture'
+        root.style.width = '280px'
+        root.innerHTML = blockHTML(block, 0)
+        const algorithm = {
+            kind:'table', text:'Algorithm 1\nif\nreturn\nAlgorithm 2\nend', images:[], formulas:[],
+            layout:[
+                {type:'algorithm', start:0, end:21, children:[
+                    {type:'caption', start:0, end:11}, {type:'line', start:12, end:14},
+                    {type:'line', start:15, end:21, indent:2}
+                ]},
+                {type:'algorithm', start:22, end:37, children:[
+                    {type:'caption', start:22, end:33}, {type:'line', start:34, end:37}
+                ]}
+            ]
+        }
+        root.insertAdjacentHTML('beforeend', blockHTML(algorithm, 1))
+        document.body.append(root)
+        await document.fonts.ready
+    }""")
+    fixture = page.locator("#layout-fixture")
+    try:
+        expect(fixture.locator(".paper-caption").first).to_have_css("text-align", "left")
+        expect(fixture.locator(".paper-algorithm")).to_have_count(2)
+        assert fixture.locator(".paper-algorithm").first.evaluate("""el => {
+            const [a,b] = el.querySelectorAll('.paper-line')
+            return parseFloat(getComputedStyle(a).paddingLeft) < parseFloat(getComputedStyle(b).paddingLeft)
+        }""")
+        expect(fixture.locator("th")).to_have_text("A | B")
+        expect(fixture.locator("th")).to_have_attribute("colspan", "2")
+        expect(fixture.locator("td strong .katex")).to_have_count(1)
+        assert fixture.locator(".text.table").first.evaluate("""root => {
+            const formula = root.querySelector('.source-formula')
+            const inside = formula.querySelector('.katex-html')
+            const left = root.querySelector('th span').firstChild
+            const start = sourceOffset(root, left, 2, false)
+            const end = sourceOffset(root, inside, 0, true)
+            const [a, i] = sourcePoint(root, start, false)
+            const [b, j] = sourcePoint(root, end, true)
+            return start === 10 && a === left && i === 2
+                && sourceOffset(root, inside, 0, false) === 16
+                && end === 16 + formula.title.length && b.contains(formula) && j === 1
+        }""")
+    finally:
+        fixture.evaluate("el => el.remove()")
+
+
 def run(browser):
     assert os.environ["PAPERREADER_TEST"] == "isolated"
     page = browser.new_page(viewport={"width": 1440, "height": 900})
@@ -114,6 +172,7 @@ def run(browser):
     )
     expect(node("#arc-hint")).to_have_count(0)
     check_reader_math(page)
+    check_structured_reader(page)
     assert page.evaluate(r"""() => {
         const rendered = text => {
             const container = document.createElement('div')

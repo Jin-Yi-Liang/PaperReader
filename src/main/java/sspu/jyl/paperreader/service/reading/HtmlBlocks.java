@@ -9,6 +9,7 @@ import org.jsoup.Jsoup;
 import org.jsoup.nodes.*;
 import sspu.jyl.paperreader.domain.DocumentView.Block;
 import sspu.jyl.paperreader.domain.DocumentView.Formula;
+import sspu.jyl.paperreader.domain.DocumentView.Layout;
 
 /** Extract semantic units from arXiv HTML. Never send untrusted markup to the client. */
 final class HtmlBlocks {
@@ -59,7 +60,8 @@ final class HtmlBlocks {
             .contains(kind)
         || parent.hasClass("ltx_authors")) {
       Content content = new Content();
-      content.append(parent);
+      boolean structured = kind.equals("table") || kind.equals("figure") || kind.equals("math");
+      content.append(parent, structured ? content.layout : null);
       emit(kind, content);
       return;
     }
@@ -70,7 +72,7 @@ final class HtmlBlocks {
         emit(kind, inline);
         inline = new Content();
         collect(e);
-      } else inline.append(node);
+      } else inline.append(node, null);
     }
     emit(kind, inline);
   }
@@ -86,15 +88,19 @@ final class HtmlBlocks {
             c.images.isEmpty() ? null : c.images.get(0),
             c.images,
             null,
-            c.formulas));
+            c.formulas,
+            c.layout));
   }
 
   private static final class Content {
     private static final Pattern REFERENCE = Pattern.compile("(?<!\\\\)\\\\ref\\{[^{}]+}");
+    private static final Pattern COLOR =
+        Pattern.compile("(?:^|;)\\s*--ltx-(fg|bg)-color:\\s*(#[0-9a-fA-F]{6})\\s*(?=;|$)");
 
     final StringBuilder text = new StringBuilder();
     final List<Formula> formulas = new ArrayList<>();
     final List<String> images = new ArrayList<>();
+    final List<Layout> layout = new ArrayList<>();
     boolean space, line;
 
     private static String renderTex(Element math, String latex, String text) {
@@ -113,7 +119,57 @@ final class HtmlBlocks {
       return text.equals(tex) ? null : tex;
     }
 
-    void append(Node n) {
+    // Keep only structural roles. The browser builds fresh elements, never source HTML.
+    private static String role(Element e) {
+      if (e.hasClass("ltx_algorithm") || e.hasClass("ltx_float_algorithm")) return "algorithm";
+      if (e.hasClass("ltx_listingline")) return "line";
+      if (e.hasClass("ltx_tag_listingline")) return "lineNumber";
+      if (e.hasClass("ltx_eqn_table")) return "equation";
+      if (e.hasClass("ltx_eqn_row")) return "tr";
+      if (e.hasClass("ltx_eqn_eqno")) return "number";
+      if (e.hasClass("ltx_eqn_cell") && !e.normalName().equals("td")) return "td";
+      return switch (e.normalName()) {
+        case "table" -> e.hasClass("ltx_equation") || e.hasClass("ltx_equationgroup")
+            ? "equation" : "table";
+        case "figcaption" -> "caption";
+        case "caption" -> "tableCaption";
+        case "thead", "tbody", "tfoot", "th", "sub", "sup", "em", "code", "strong" -> e.normalName();
+        case "tr" -> e.attr("style").contains("--ltx-bg-color:") ? "shadedRow" : "tr";
+        case "td" -> e.hasClass("ltx_align_left") ? "left"
+            : e.hasClass("ltx_align_right") ? "right" : "td";
+        default -> {
+          if (e.hasClass("ltx_tag") || e.hasClass("ltx_font_bold") || e.normalName().equals("b"))
+            yield "strong";
+          if (e.hasClass("ltx_font_italic") || e.normalName().equals("i")) yield "em";
+          if (e.hasClass("ltx_font_typewriter")) yield "code";
+          yield null;
+        }
+      };
+    }
+
+    private static int indentation(Element line) {
+      // algorithm2e uses a vertical rule per level, algorithmic uses em spaces after the number.
+      int depth = line.select(".ltx_rule").size();
+      if (depth == 0) {
+        for (Node child : line.childNodes()) {
+          if (child instanceof Element e && e.hasClass("ltx_tag_listingline")) continue;
+          if (!(child instanceof TextNode t)) break;
+          for (char c : t.getWholeText().toCharArray()) {
+            if (c == '\u2003') depth++;
+            else if (!Character.isWhitespace(c)) break;
+          }
+          if (!t.isBlank()) break;
+        }
+      }
+      return Math.min(20, depth);
+    }
+
+    private static int span(Element cell, String name) {
+      String value = cell.attr(name);
+      return value.matches("[1-9][0-9]{0,2}") && !value.equals("1") ? Integer.parseInt(value) : 0;
+    }
+
+    void append(Node n, List<Layout> parent) {
       if (n instanceof TextNode t) {
         write(t.getWholeText());
         return;
@@ -146,20 +202,55 @@ final class HtmlBlocks {
         }
         return;
       }
-      if (e.isBlock() || tag.equals("br")) line = true;
+      int start = text.length();
+      if (parent == null && e.hasClass("ltx_eqn_table")) parent = layout;
+      String type = parent == null ? null : role(e);
+      String foreground = null, background = null;
+      if (parent != null && tag.equals("span") && e.hasClass("ltx_text")) {
+        var colors = COLOR.matcher(e.attr("style"));
+        while (colors.find()) {
+          if (colors.group(1).equals("fg")) foreground = colors.group(2);
+          else background = colors.group(2);
+        }
+        if ("#808080".equals(foreground)) {
+          foreground = null;
+          type = "muted";
+        }
+        if (type == null && (foreground != null || background != null)) type = "span";
+      }
+      List<Layout> children = type == null ? parent : new ArrayList<>();
+      // The old text format places separators between cells, never inside them.
+      boolean cell = tag.equals("th") || tag.equals("td") || e.hasClass("ltx_eqn_cell");
+      boolean block = !cell && e.isBlock();
+      if (block || tag.equals("br")) line = true;
       if (tag.equals("tr")) {
         boolean first = true;
-        for (Element cell : e.children()) {
+        for (Element column : e.children()) {
           if (!first) {
             space = true;
             write("|");
             space = true;
           }
           first = false;
-          for (Node part : cell.childNodes()) append(part);
+          append(column, children);
         }
-      } else for (Node child : e.childNodes()) append(child);
-      if (e.isBlock()) line = true;
+      } else for (Node child : e.childNodes()) append(child, children);
+      if (block) line = true;
+      if (type == null) return;
+      // write() emits a pending space/newline only when the next token arrives.
+      if (start < text.length() && Character.isWhitespace(text.charAt(start))) start++;
+      if (start == text.length() && !cell && children.isEmpty()) return;
+      parent.add(
+          new Layout(
+              type,
+              start,
+              text.length(),
+              cell ? span(e, "colspan") : 0,
+              cell ? span(e, "rowspan") : 0,
+              type.equals("line") ? indentation(e) : 0,
+              foreground,
+              background,
+              children));
     }
 
     void write(String s) {

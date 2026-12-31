@@ -94,6 +94,8 @@ async function jump(a) {
     $('#mode').value = 'APPEND'
     translations()
   }
+  const cell = r.startContainer.parentElement?.closest('td, th')
+  if (cell) cell.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   const panel = $('.page')
   panel.scrollTop +=
     r.getBoundingClientRect().top - panel.getBoundingClientRect().top - panel.clientHeight * 0.32
@@ -231,6 +233,9 @@ async function toggleFullTranslation() {
     if (book === data && panel.isConnected) renderFullProgress()
   }
 }
+function includesLayout(a) {
+  return book.view.blocks.slice(a.block, a.last + 1).some(b => b.layout?.length)
+}
 function translations(previewId = null) {
   renderFullProgress()
   let arr = book.translations.filter((t) => {
@@ -256,7 +261,8 @@ function translations(previewId = null) {
       el.className = 'inline translation'
       el.innerHTML = mathProse(t.result)
       $('#text' + a.block).after(el)
-      if (val('mode') === 'REPLACE') {
+      // A prose translation cannot reconstruct table boundaries or algorithm indentation.
+      if (val('mode') === 'REPLACE' && !includesLayout(a)) {
         let span = Array.from({ length: a.last - a.block + 1 }, (_, n) => n + a.block)
         if (span.some((i) => covered.has(i))) el.remove()
         else {
@@ -310,7 +316,7 @@ function previewTranslation(t) {
   el.hidden = false
   el.innerHTML = `<div class="row"><strong class="grow">${icon('translate')} 译文</strong>${glyph('closePreview', 'close', '关闭译文')}</div>
     <div class="prose">${mathProse(t.result)}</div>
-    <div class="row">${pdf ? btn('expandPreview', '放大查看', 'secondary') : btn('appendHere', '原文下方', 'secondary') + btn('replaceHere', '临时替换', 'secondary')}${btn('sideHere', '在侧栏查看', 'primary', 'panel')}</div>`
+    <div class="row">${pdf ? btn('expandPreview', '放大查看', 'secondary') : btn('appendHere', '原文下方', 'secondary') + (includesLayout(JSON.parse(t.locator)) ? '' : btn('replaceHere', '临时替换', 'secondary'))}${btn('sideHere', '在侧栏查看', 'primary', 'panel')}</div>`
   const choose = (mode) => {
     $('#mode').value = mode
     el.hidden = true
@@ -565,6 +571,7 @@ function sidebar() {
 }
 function blockHTML(b, i) {
   let heading = b.kind.startsWith('h'),
+    structured = b.layout?.length,
     object = ['table', 'math', 'figure'].includes(b.kind)
   let imageActions = Array.from({ length: b.images.length }, (_, n) =>
     btn('visual' + i + 'x' + n, '框选图片' + (b.images.length > 1 ? n + 1 : ''), 'subtle', 'mark'),
@@ -579,10 +586,12 @@ function blockHTML(b, i) {
       : (b.formulas || [])
           .map((f, n) => btn('formula' + i + 'x' + n, '公式 ' + (n + 1), 'subtle'))
           .join('')
+  if (formulas && b.formulas.length > 4)
+    formulas = `<details class="formula-list"><summary>公式（${b.formulas.length}）</summary><div>${formulas}</div></details>`
   return `<div class="block ${heading ? 'heading' : ''}" id="block${i}" data-index="${i}">
  <div class="pins"></div>
  ${(b.images || []).map((src) => `<img loading="lazy" src="${esc(src)}" alt="论文插图">`).join('')}
- <div class="text ${esc(b.kind)}" id="text${i}" data-index="${i}">${sourceHtml(b)}</div>
+ <div class="text ${esc(b.kind)}${structured ? ' structured' : ''}" id="text${i}" data-index="${i}">${structured ? layoutHtml(b) : sourceHtml(b)}</div>
  <div class="block-actions ${object || !b.text ? 'visible' : ''}">${tools + formulas + imageActions}</div></div>`
 }
 // Keep the live document, selection and scroll position while a second asset arrives.
