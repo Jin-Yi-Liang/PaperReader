@@ -14,6 +14,10 @@ public record DocumentView(String fmt, String hash, List<Block> blocks) {
   public record Formula(
       int start, int end, String text, @JsonInclude(JsonInclude.Include.NON_NULL) String renderTex) {}
 
+  // Either a destination in this document (offset defaults to zero), or a bibliography URL.
+  @JsonInclude(JsonInclude.Include.NON_NULL)
+  public record Link(int start, int end, Integer block, Integer offset, String url) {}
+
   // Only semantic roles, bounded dimensions and validated colors. Never source HTML or CSS.
   public record Layout(
       String type,
@@ -37,11 +41,24 @@ public record DocumentView(String fmt, String hash, List<Block> blocks) {
       List<String> images,
       Integer page,
       List<Formula> formulas,
-      @JsonInclude(JsonInclude.Include.NON_EMPTY) List<Layout> layout) {
+      @JsonInclude(JsonInclude.Include.NON_EMPTY) List<Layout> layout,
+      @JsonInclude(JsonInclude.Include.NON_EMPTY) List<Link> links) {
     public Block {
       images = List.copyOf(images);
       formulas = List.copyOf(formulas);
       layout = List.copyOf(layout);
+      links = List.copyOf(links);
+    }
+
+    public Block(
+        String kind,
+        String text,
+        String image,
+        List<String> images,
+        Integer page,
+        List<Formula> formulas,
+        List<Layout> layout) {
+      this(kind, text, image, images, page, formulas, layout, List.of());
     }
 
     public Block(String kind, String text, String image) {

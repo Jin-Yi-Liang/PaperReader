@@ -2,11 +2,89 @@ package sspu.jyl.paperreader.service.reading;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import sspu.jyl.paperreader.domain.DocumentView;
+import sspu.jyl.paperreader.domain.DocumentView.Link;
 import sspu.jyl.paperreader.domain.InvalidInput;
 
 class ReadingTest {
+  @Test
+  void citationsResolveInBothDirectionsWithoutChangingSourceOffsets() {
+    var blocks =
+        HtmlBlocks.extract(
+            """
+            <article><section id="S1"><h2>Introduction</h2>
+            <p id="S1.p1">😀 <cite><a class="ltx_ref" href="#bib.bib1"> Roy <em>et al.</em> </a></cite>
+            <math alttext="x+y"></math> <a href="#S1">§1</a></p></section>
+            <ul class="ltx_biblist"><li class="ltx_bibitem" id="bib.bib1">
+            <p>Roy <a href="https://doi.org/10.1/abc?x=1&amp;y=2">DOI</a></p>
+            <p>Cited by <a href="#S1.p1">§1</a></p></li></ul></article>
+            """
+                .getBytes(),
+            "https://arxiv.org/abs/2603.20105v1");
+    assertEquals(4, blocks.size());
+    var p = blocks.get(1);
+    assertEquals("😀 Roy et al. x+y §1", p.text());
+    assertEquals(List.of(new Link(3, 13, 2, null, null), new Link(18, 20, 0, null, null)), p.links());
+    assertEquals(14, p.formulas().get(0).start());
+    assertEquals(
+        List.of(new Link(4, 7, null, null, "https://doi.org/10.1/abc?x=1&y=2")),
+        blocks.get(2).links());
+    assertEquals(List.of(new Link(9, 11, 1, null, null)), blocks.get(3).links());
+  }
+
+  @Test
+  void referencesLocateNestedObjectsAndKeepCaptionLinks() {
+    var blocks =
+        HtmlBlocks.extract(
+            """
+            <article><p><a href="#F1">Fig</a> <a href="#algorithm2">Alg</a>
+            <a href="https://arxiv.org/html/2512.24601v3#E2">Eq</a></p>
+            <div id="F1"><figure class="ltx_table">
+            <figure class="ltx_algorithm"><figcaption>Algorithm 1</figcaption></figure>
+            <figure class="ltx_algorithm" id="algorithm2"><figcaption>Algorithm 2
+            <a href="#E2">Eq</a></figcaption></figure></figure></div>
+            <table class="ltx_eqn_table"><tbody><tr><td>first</td></tr></tbody>
+            <tbody id="E2"><tr><td><math alttext="x^2"></math></td></tr></tbody></table></article>
+            """
+                .getBytes(),
+            "https://arxiv.org/abs/2512.24601v3");
+    var figure = blocks.get(1);
+    assertEquals("Algorithm 1\nAlgorithm 2 Eq", figure.text());
+    int second = figure.layout().get(1).start();
+    int equation = blocks.get(2).formulas().get(0).start();
+    assertEquals(
+        List.of(
+            new Link(0, 3, 1, null, null),
+            new Link(4, 7, 1, second, null),
+            new Link(8, 10, 2, equation, null)),
+        blocks.get(0).links());
+    assertEquals(List.of(new Link(24, 26, 2, equation, null)), figure.links());
+  }
+
+  @Test
+  void onlyUnambiguousTargetsAndAbsoluteBibliographyUrlsAreLinked() {
+    var blocks =
+        HtmlBlocks.extract(
+            """
+            <base href="https://example.org/"><article>
+            <p><a href="#missing">1</a> <a href="#dup">2</a> <a href="#">3</a>
+            <a href="https://example.org/">4</a> <a href="#valid"> </a></p>
+            <p id="dup">first</p><p id="dup">second</p><p id="valid">third</p>
+            <li class="ltx_bibitem"><a href="javascript:void(0)">bad</a>
+            <a href="data:text/html,bad">bad</a> <a href="//example.org">bad</a>
+            <a href="relative.pdf">bad</a> <a href="http://foo:pwd@example.org">bad</a>
+            <a href="https://bad host">bad</a> <a href="http://example.org:70000">bad</a>
+            <a href="http://example.org/a#section">ok</a></li></article>
+            """
+                .getBytes(),
+            "https://arxiv.org/abs/2512.24601v3");
+    assertTrue(blocks.get(0).links().isEmpty());
+    var bib = blocks.get(4);
+    assertEquals(List.of(new Link(28, 30, null, null, "http://example.org/a#section")), bib.links());
+  }
+
   @Test
   void objectsRetainTextAndLocation() {
     var blocks =

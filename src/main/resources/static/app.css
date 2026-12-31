@@ -1050,6 +1050,7 @@ summary {
   position: relative;
 }
 .reading {
+  position: relative;
   container-type: inline-size;
   flex: 1;
   min-width: 0;
@@ -1083,6 +1084,92 @@ summary {
   gap: 12px;
   font-size: 13px;
   border-bottom: 1px solid var(--line);
+}
+.paper-ref {
+  color: #5142bc;
+  text-decoration: underline;
+  text-decoration-color: #6853db50;
+  text-underline-offset: 0.15em;
+  cursor: pointer;
+}
+.paper-ref:hover, .paper-ref:focus-visible {
+  background: var(--pale);
+  text-decoration-color: currentColor;
+}
+#returnReference {
+  position: absolute;
+  bottom: 18px;
+  left: 18px;
+  z-index: 3;
+  background: white;
+  color: var(--accent);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+  border-radius: 18px;
+}
+.pdf-link {
+  position: absolute;
+  pointer-events: none;
+}
+.pdf-link.is-hovered, .pdf-link:focus-visible {
+  background: #6953dc20;
+  box-shadow: inset 0 -1px var(--accent);
+}
+.surface:has(.pdf-link.is-hovered) .textLayer,
+.surface:has(.pdf-link.is-hovered) .textLayer span {
+  cursor: pointer;
+}
+.reading-tools {
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  padding: 5px 8px;
+}
+#translationTools {
+  border-left: 1px solid var(--line);
+  padding-left: 12px;
+  gap: 6px;
+}
+#toggleTranslations {
+  padding: 4px 6px;
+  min-height: 28px;
+  color: var(--accent);
+}
+#readerMode, .translation-place {
+  width: auto;
+  padding: 3px 7px;
+  min-height: 27px;
+  line-height: 1.4;
+  border-radius: 6px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.translation-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: 6px;
+  max-width: 100%;
+}
+.translation-controls small {
+  max-width: 9em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.translation-controls .toggle-translation {
+  color: var(--accent);
+  padding: 3px 5px;
+  font-size: 12px;
+}
+.block-actions:has(.translation-controls) { opacity: 1; }
+#translations .translation-controls { display: flex; }
+@container (width < 460px) {
+  .reading-tools:has(#translationTools:not([hidden])) {
+    gap: 4px;
+    & .font-tools { gap: 1px; }
+    & .font-tools :is(b, span) { display: none; }
+    & #translationTools { padding-left: 4px; gap: 1px; }
+  }
 }
 .pdfbar > div {
   gap: 4px;
@@ -1579,6 +1666,11 @@ blockquote {
 }
 .inline {
   font: 0.9em/1.8 system-ui;
+}
+.translation-refs {
+  margin-top: 6px;
+  font-size: .85em;
+  color: var(--soft);
 }
 #displayOptions {
   display: grid;

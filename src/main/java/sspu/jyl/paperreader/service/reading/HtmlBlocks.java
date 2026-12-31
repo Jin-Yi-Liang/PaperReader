@@ -2,6 +2,7 @@ package sspu.jyl.paperreader.service.reading;
 
 import static sspu.jyl.paperreader.domain.Checks.require;
 
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.regex.Pattern;
@@ -10,10 +11,17 @@ import org.jsoup.nodes.*;
 import sspu.jyl.paperreader.domain.DocumentView.Block;
 import sspu.jyl.paperreader.domain.DocumentView.Formula;
 import sspu.jyl.paperreader.domain.DocumentView.Layout;
+import sspu.jyl.paperreader.domain.DocumentView.Link;
 
 /** Extract semantic units from arXiv HTML. Never send untrusted markup to the client. */
 final class HtmlBlocks {
+  private record Target(int block, int offset) {}
+
+  private record Reference(int start, int end, URI href) {}
+
   private final List<Block> blocks = new ArrayList<>();
+  private final Map<String, Target> targets = new HashMap<>();
+  private final Map<Integer, List<Reference>> references = new HashMap<>();
 
   static List<Block> extract(byte[] data, String source) {
     var doc =
@@ -26,7 +34,62 @@ final class HtmlBlocks {
     var reader = new HtmlBlocks();
     reader.collect(article);
     require(!reader.blocks.isEmpty(), "无法提取 HTML 正文");
+    reader.references.forEach(reader::resolve);
     return reader.blocks;
+  }
+
+  private void target(Element e, int block, int offset) {
+    String id = e.id();
+    if (id.isBlank()) return;
+    // A duplicate id cannot identify a unique destination.
+    targets.put(id, targets.containsKey(id) ? null : new Target(block, offset));
+  }
+
+  private void reference(Element anchor, int start, int end) {
+    String raw = anchor.attr("href").strip();
+    String document = anchor.ownerDocument().location();
+    if (raw.startsWith(document + "#")) raw = raw.substring(document.length());
+    boolean internal = raw.startsWith("#");
+    if (!internal
+        && anchor.closest(".ltx_bibitem, .ltx_biblist, .ltx_bibliography, [role=doc-bibliography]")
+            == null) return;
+    URI href;
+    try {
+      href = URI.create(raw);
+    } catch (IllegalArgumentException invalid) {
+      return;
+    }
+    // Never promote a relative URL against the source page or trust its <base> tag.
+    if (!internal) {
+      String scheme = href.getScheme();
+      if (!"https".equalsIgnoreCase(scheme) && !"http".equalsIgnoreCase(scheme)) return;
+      if (href.getHost() == null || href.getRawUserInfo() != null || href.getPort() > 65535) return;
+    }
+    references
+        .computeIfAbsent(blocks.size(), ignored -> new ArrayList<>())
+        .add(new Reference(start, end, href));
+  }
+
+  // Resolve forward citations only after all target blocks have their final indices.
+  private void resolve(int index, List<Reference> refs) {
+    List<Link> links = new ArrayList<>();
+    for (var ref : refs) {
+      if (!links.isEmpty() && ref.start < links.get(links.size() - 1).end()) continue;
+      if (ref.href.isAbsolute()) {
+        links.add(new Link(ref.start, ref.end, null, null, ref.href.toString()));
+      } else {
+        Target to = targets.get(ref.href.getFragment());
+        if (to == null || (to.block == index && to.offset >= ref.start && to.offset < ref.end))
+          continue;
+        links.add(new Link(ref.start, ref.end, to.block, to.offset == 0 ? null : to.offset, null));
+      }
+    }
+    if (links.isEmpty()) return;
+    var b = blocks.get(index);
+    blocks.set(
+        index,
+        new Block(
+            b.kind(), b.text(), b.image(), b.images(), b.page(), b.formulas(), b.layout(), links));
   }
 
   // Walk containers in source order. Each subtree is consumed exactly once, including
@@ -40,7 +103,10 @@ final class HtmlBlocks {
         || kind.equals("figure") && parent.selectFirst("table") != null) kind = "table";
     if (kind.equals("pre")) {
       String code = parent.wholeText().stripTrailing();
-      if (!code.isBlank()) blocks.add(new Block("pre", code, null));
+      if (!code.isBlank()) {
+        target(parent, blocks.size(), 0);
+        blocks.add(new Block("pre", code, null));
+      }
       return;
     }
     if (Set.of(
@@ -65,6 +131,7 @@ final class HtmlBlocks {
       emit(kind, content);
       return;
     }
+    int first = blocks.size();
     Content inline = new Content();
     for (Node node : parent.childNodes()) {
       if (node instanceof Element e
@@ -75,6 +142,8 @@ final class HtmlBlocks {
       } else inline.append(node, null);
     }
     emit(kind, inline);
+    // Sections, bibitems and similar containers can span several emitted blocks.
+    if (blocks.size() > first) target(parent, first, 0);
   }
 
   private void emit(String kind, Content c) {
@@ -92,7 +161,7 @@ final class HtmlBlocks {
             c.layout));
   }
 
-  private static final class Content {
+  private final class Content {
     private static final Pattern REFERENCE = Pattern.compile("(?<!\\\\)\\\\ref\\{[^{}]+}");
     private static final Pattern COLOR =
         Pattern.compile("(?:^|;)\\s*--ltx-(fg|bg)-color:\\s*(#[0-9a-fA-F]{6})\\s*(?=;|$)");
@@ -175,6 +244,21 @@ final class HtmlBlocks {
         return;
       }
       if (!(n instanceof Element e)) return;
+      int before = text.length(), imageCount = images.size();
+      appendElement(e, parent);
+      if (before == text.length() && imageCount == images.size()) return;
+      int start = contentStart(before);
+      if (e.hasAttr("id")) target(e, blocks.size(), start);
+      if (e.normalName().equals("a") && e.hasAttr("href") && start < text.length())
+        reference(e, start, text.length());
+    }
+
+    // The separator emitted by write() at the start of a run belongs to the previous text.
+    private int contentStart(int start) {
+      return start < text.length() && Character.isWhitespace(text.charAt(start)) ? start + 1 : start;
+    }
+
+    private void appendElement(Element e, List<Layout> parent) {
       String tag = e.normalName();
       if (tag.equals("math")) {
         String latex = e.attr("alttext");
@@ -237,8 +321,7 @@ final class HtmlBlocks {
       } else for (Node child : e.childNodes()) append(child, children);
       if (block) line = true;
       if (type == null) return;
-      // write() emits a pending space/newline only when the next token arrives.
-      if (start < text.length() && Character.isWhitespace(text.charAt(start))) start++;
+      start = contentStart(start);
       if (start == text.length() && !cell && children.isEmpty()) return;
       parent.add(
           new Layout(

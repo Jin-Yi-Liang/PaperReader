@@ -77,13 +77,48 @@ function sourceHtml(block, start = 0, end = block.text.length) {
   return html + esc(block.text.slice(cursor, end))
 }
 
+function referenceUrl(value) {
+  if (typeof value !== 'string' || !/^https?:\/\//i.test(value)) return null
+  try {
+    const url = new URL(value)
+    return url.username || url.password ? null : url.href
+  } catch {
+    return null
+  }
+}
+
+// Split only the reading surface into selectable runs. Quotes, chat and the
+// chapter list also use sourceHtml, but must never contain nested navigation.
+function readingHtml(block, start = 0, end = block.text.length) {
+  if (!block.links?.length && !block.layout?.length) return sourceHtml(block, start, end)
+  function run(from, to, attrs = '') {
+    if (from >= to) return ''
+    const tag = attrs ? 'a' : 'span'
+    return `<${tag} data-from="${from}" data-to="${to}"${attrs}>${sourceHtml(block, from, to)}</${tag}>`
+  }
+  let html = '', cursor = start
+  for (const link of block.links || []) {
+    if (link.start >= end) break
+    const from = Math.max(cursor, link.start), to = Math.min(end, link.end)
+    if (from >= to) continue
+    let attrs
+    if (Number.isInteger(link.block) && link.block >= 0) {
+      attrs = ` href="#block${link.block}" data-block="${link.block}" data-offset="${Number(link.offset || 0)}" title="跳转到引用位置"`
+    } else {
+      const url = referenceUrl(link.url)
+      if (!url) continue
+      attrs = ` href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="在新标签页打开 ${esc(url)}"`
+    }
+    html += run(cursor, from) + run(from, to, ' class="paper-ref"' + attrs)
+    cursor = to
+  }
+  return html + run(cursor, end)
+}
+
 // Render only known roles. Each text run refers back to its absolute block offsets.
 // In particular a literal "|" in a cell must never be mistaken for a column break.
 function layoutHtml(block) {
-  function run(start, end) {
-    if (start >= end) return ''
-    return `<span data-from="${start}" data-to="${end}">${sourceHtml(block, start, end)}</span>`
-  }
+  const run = (start, end) => readingHtml(block, start, end)
   function render(part) {
     const { type, start, end, children = [] } = part
     let content = '', cursor = start
@@ -133,7 +168,7 @@ function sourceOffset(root, node, offset, end) {
   const el = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement
   const run = el.closest('[data-from]')
   if (run) root = run
-  else if (root.classList.contains('structured')) {
+  else if (root.matches('.structured, .referenced')) {
     // Chrome can place a selection endpoint between rows or at a cell boundary.
     const boundary = document.createRange()
     boundary.setStart(node, offset)
@@ -159,7 +194,7 @@ function sourceOffset(root, node, offset, end) {
 
 function sourcePoint(root, offset, end) {
   if (!root || offset < 0) return
-  if (root.classList.contains('structured')) {
+  if (root.matches('.structured, .referenced')) {
     const runs = [...root.querySelectorAll('[data-from]')]
     // Existing highlights may start or end in a now invisible column separator.
     const run = end

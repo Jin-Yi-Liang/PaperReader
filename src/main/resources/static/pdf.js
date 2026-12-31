@@ -104,27 +104,101 @@ function pdfBar(count) {
   <div>${btn('translatePage', '翻译本页', 'subtle', 'translate') + btn('cropPage', '框选图表', 'subtle', 'crop') + glyph('pdfView', 'external', '浏览器查看原件')}</div>
   </div>`
 }
+async function pdfDestination(doc, target) {
+  const dest = typeof target === 'string' ? await doc.getDestination(target) : target
+  if (!Array.isArray(dest) || !dest.length) return
+  const block = Number.isInteger(dest[0]) ? dest[0] : await doc.getPageIndex(dest[0])
+  if (!Number.isInteger(block) || block < 0 || block >= doc.numPages) return
+  const mode = dest[1]?.name
+  const y = { XYZ: dest[3], FitR: dest[5], FitH: dest[2], FitBH: dest[2] }[mode]
+  if (!Number.isFinite(y)) return { block, ratio: 0 }
+  const page = await doc.getPage(block + 1)
+  const viewport = page.getViewport({ scale: 1 })
+  const x = ['XYZ', 'FitR'].includes(mode) && Number.isFinite(dest[2]) ? dest[2] : page.view[0]
+  return { block, ratio: clamp(viewport.convertToViewportPoint(x, y)[1] / viewport.height, 0, 1) }
+}
+
+function pdfLinks(doc, items, viewport, layer) {
+  const surface = layer.parentElement
+  const links = []
+  for (const item of items) {
+    const { rect, dest } = item
+    // The display intent filters NoView but can still return annotations with the Hidden flag.
+    if (item.subtype !== 'Link' || item.hidden || (item.annotationFlags & 2)) continue
+    if (rect?.length !== 4 || !rect.every?.(Number.isFinite)) continue
+    const [x1, y1] = viewport.convertToViewportPoint(rect[0], rect[1])
+    const [x2, y2] = viewport.convertToViewportPoint(rect[2], rect[3])
+    const left = Math.max(0, Math.min(x1, x2) / viewport.width)
+    const right = Math.min(1, Math.max(x1, x2) / viewport.width)
+    const top = Math.max(0, Math.min(y1, y2) / viewport.height)
+    const bottom = Math.min(1, Math.max(y1, y2) / viewport.height)
+    if (left >= right || top >= bottom) continue
+    const link = document.createElement('a')
+    if (typeof dest === 'string' || Array.isArray(dest)) {
+      link.href = '#'
+      link.title = '跳转到引用位置'
+      link.onclick = async (event) => {
+        event.preventDefault()
+        // Resolve on demand so rendering one page never fetches every cited page.
+        const target = await pdfDestination(doc, dest).catch(() => null)
+        if (!link.isConnected) return
+        if (!target) return notify('无法定位此引用')
+        followReference(target.block, target.ratio, link)
+      }
+    } else {
+      // PDF.js can infer a protocol or recover URLs from JavaScript actions (newWindow).
+      if (!item.url || item.newWindow != null) continue
+      const href = referenceUrl(item.unsafeUrl ?? item.url)
+      if (!href) continue
+      link.href = href
+      link.title = '在新标签页打开 ' + href
+      link.target = '_blank'
+      link.rel = 'noopener noreferrer'
+    }
+    link.className = 'pdf-link'
+    link.setAttribute('aria-label', link.title)
+    link.style.left = left * 100 + '%'
+    link.style.top = top * 100 + '%'
+    link.style.width = (right - left) * 100 + '%'
+    link.style.height = (bottom - top) * 100 + '%'
+    surface.append(link)
+    links.push({ link, left, right, top, bottom })
+  }
+  if (!links.length) return
+
+  // Keep the text layer as the pointer target, even when a selection starts on a link.
+  function linkAt(event) {
+    const bounds = surface.getBoundingClientRect()
+    const x = (event.clientX - bounds.left) / bounds.width
+    const y = (event.clientY - bounds.top) / bounds.height
+    return links.find((r) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom)?.link
+  }
+  let hovered
+  function hover(link) {
+    if (link === hovered) return
+    hovered?.classList.remove('is-hovered')
+    hovered = link
+    hovered?.classList.add('is-hovered')
+    layer.title = link?.title || ''
+  }
+  layer.onmousemove = (event) => hover(event.buttons ? null : linkAt(event))
+  layer.onmouseleave = () => hover(null)
+  layer.onclick = (event) => {
+    if (!event.defaultPrevented && getSelection().isCollapsed) linkAt(event)?.click()
+  }
+}
+
 async function pdfChapters(doc, view) {
   const outline = await doc.getOutline().catch(() => null)
   const chapters = []
   async function collect(nodes, depth) {
     for (const node of nodes || []) {
       try {
-        const dest = typeof node.dest === 'string' ? await doc.getDestination(node.dest) : node.dest
-        if (Array.isArray(dest)) {
-          const block = Number.isInteger(dest[0]) ? dest[0] : await doc.getPageIndex(dest[0])
-          const y = dest[1]?.name === 'XYZ' ? dest[3] : ['FitH', 'FitBH'].includes(dest[1]?.name) ? dest[2] : null
-          let ratio = 0
-          if (Number.isFinite(y)) {
-            const page = await doc.getPage(block + 1)
-            const viewport = page.getViewport({ scale: 1 })
-            ratio = Math.max(0, Math.min(1, viewport.convertToViewportPoint(page.view[0], y)[1] / viewport.height))
-          }
-          const title = node.title?.trim()
-          if (title && view.blocks[block]) {
-            const offset = view.blocks[block].text.indexOf(title)
-            chapters.push({ block, ratio, depth, title, start: offset < 0 ? null : offset })
-          }
+        const target = await pdfDestination(doc, node.dest)
+        const title = node.title?.trim()
+        if (title && target && view.blocks[target.block]) {
+          const offset = view.blocks[target.block].text.indexOf(title)
+          chapters.push({ ...target, depth, title, start: offset < 0 ? null : offset })
         }
       } catch {
         // A broken destination does not prevent navigation to the other bookmarks.
@@ -279,6 +353,11 @@ async function embedPdf(panel, view, url, position, onChapters) {
     }
     surface.dataset.ready = 'true'
     paint()
+    page.getAnnotations({ intent: 'display' }).then((items) => {
+      if (!disposed && generation === version && layer.isConnected) pdfLinks(doc, items, viewport, layer)
+    }).catch(() => {
+      // Missing annotations must not replace a successfully rendered page.
+    })
   }
   const state = {
     layouts,
