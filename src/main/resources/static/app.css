@@ -1215,6 +1215,19 @@ aside {
   user-select: all;
   overflow-wrap: normal;
 }
+/* Match the surrounding type size without changing display math or script scaling. */
+:not(.katex-display) > .katex {
+  font-size: 1em;
+}
+/* Short inline names such as λ-RLM should read like prose. Keep KaTeX's fonts
+   for variables and for expressions that depend on stacked or stretched glyphs. */
+:not(.katex-display) > .katex:has(.katex-html > .base:only-child):not(:has(.vlist-t, svg)) {
+  font-weight: inherit;
+  &:has(.base > .text),
+  & .text > .textsf {
+    font-family: inherit;
+  }
+}
 .text.math:has(.katex) {
   background: transparent;
   font: inherit;

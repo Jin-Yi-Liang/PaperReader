@@ -32,6 +32,7 @@ def check_reader_math(page):
         const root = document.createElement('div')
         root.id = 'math-fixture'
         root.innerHTML = ['p', 'h2'].map((kind, i) => blockHTML({...block, kind}, i)).join('')
+        root.insertAdjacentHTML('beforeend', mathProse('$x^2$ and $$\\frac{1}{2}$$'))
         document.body.append(root)
         await document.fonts.ready
     }""")
@@ -44,11 +45,26 @@ def check_reader_math(page):
             assert right["x"] > left["x"] + left["width"]
             assert abs(left["y"] + left["height"] / 2 - right["y"] - right["height"] / 2) < 3
             assert formula.evaluate("""f => {
+                const prose = getComputedStyle(f.parentElement)
+                const label = getComputedStyle(f.querySelector('.textsf'))
+                const symbol = getComputedStyle(f.querySelector('.mathnormal'))
+                return label.fontSize === prose.fontSize && label.fontFamily === prose.fontFamily
+                    && label.fontWeight === prose.fontWeight && symbol.fontSize === prose.fontSize
+                    && symbol.fontFamily.includes('KaTeX_Math')
+            }""")
+            assert formula.evaluate("""f => {
                 const root = f.parentElement, inside = f.querySelector('.textsf').firstChild
                 const start = sourceOffset(root, inside, 1, false)
                 const end = sourceOffset(root, inside, 2, true)
                 return start === 'We introduce '.length && end === start + f.title.length
             }""")
+        assert fixture.evaluate("""root => {
+            const size = el => parseFloat(getComputedStyle(el).fontSize)
+            const inline = root.querySelector(':scope > .katex')
+            return size(inline) === size(root)
+                && size(inline.querySelector('.msupsub .sizing')) < size(inline)
+                && size(root.querySelector('.katex-display > .katex')) > size(inline)
+        }""")
     finally:
         fixture.evaluate("el => el.remove()")
 
